@@ -28,7 +28,7 @@ import { SpecDocumentModal } from './components/SpecDocumentModal';
 import { PublicInviteView } from './components/PublicInviteView';
 import { PublicInviteNotFound } from './components/PublicInviteNotFound';
 import { LoginView } from './components/LoginView';
-import { SetPasswordModal } from './components/SetPasswordModal';
+import { SetPasswordModal, SetPasswordMode } from './components/SetPasswordModal';
 import { ForgotPasswordModal } from './components/ForgotPasswordModal';
 
 // Lazy-loaded view components (code splitting)
@@ -51,11 +51,16 @@ import {
   resetEntireDatabase,
   getDocById,
   getDocsWhere,
-  getDocByField,
+  getUserByEmail,
   supabase,
 } from './services/supabase';
+import { apiFetch, authFetch } from './services/api';
 import { safeSetDoc, safeDeleteDoc } from './utils/firestoreWrite';
-import { generateSecureToken } from './utils/token';
+import {
+  canAccessTab,
+  getDefaultTabForRole,
+  filterEventsForUser,
+} from './utils/accessControl';
 import { useSupabaseSync } from './hooks/useSupabaseSync';
 import { useLocalStorageSync } from './hooks/useLocalStorageSync';
 
@@ -78,11 +83,6 @@ export default function App() {
     const saved = localStorage.getItem('eventiza_current_event_id');
     return saved || INITIAL_EVENTS[0].id;
   });
-
-  // Current active event
-  const currentEvent = React.useMemo(() => {
-    return events.find(e => e.id === currentEventId) || events[0];
-  }, [events, currentEventId]);
 
   // 2. Multi-record states
   const [categories, setCategories] = React.useState<TicketCategory[]>(() => {
@@ -119,17 +119,15 @@ export default function App() {
   });
 
   const [appSettings, setAppSettings] = React.useState<AppSettings>(() => {
-    const saved = localStorage.getItem('eventiza_app_settings');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        console.error('Failed to parse app settings', e);
-      }
-    }
-    return {
+    const defaults = {
       groqApiKey: '',
       groqModel: 'openai/gpt-oss-120b',
+      ai: {
+        provider: 'groq' as const,
+        apiKey: '',
+        model: 'openai/gpt-oss-120b',
+        baseUrl: '',
+      },
       channelConfig: {
         whatsapp: {
           enabled: true,
@@ -141,24 +139,53 @@ export default function App() {
         },
       },
     };
-  });
-
-  const [currentUser, setCurrentUser] = React.useState<UserProfile | null>(() => {
-    const saved = localStorage.getItem('eventiza_logged_user');
+    const saved = localStorage.getItem('eventiza_app_settings');
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
-        if (parsed && parsed.id) return parsed;
+        return {
+          ...defaults,
+          ...parsed,
+          ai: parsed.ai || {
+            provider: 'groq',
+            apiKey: parsed.groqApiKey || '',
+            model: parsed.groqModel || 'openai/gpt-oss-120b',
+            baseUrl: '',
+          },
+          channelConfig: {
+            ...defaults.channelConfig,
+            ...parsed.channelConfig,
+            whatsapp: {
+              ...defaults.channelConfig.whatsapp,
+              ...parsed.channelConfig?.whatsapp,
+            },
+          },
+        };
       } catch (e) {
-        console.error('Failed to parse logged user', e);
+        console.error('Failed to parse app settings', e);
       }
     }
-    return null; // Require login authentication to access dashboard
+    return defaults;
   });
+
+  const [currentUser, setCurrentUser] = React.useState<UserProfile | null>(null);
+  const [isAuthChecking, setIsAuthChecking] = React.useState<boolean>(true);
+
+  const visibleEvents = React.useMemo(
+    () => filterEventsForUser(events, currentUser),
+    [events, currentUser]
+  );
+
+  // Current active event (scoped for gate users when assignedEventIds is set)
+  const currentEvent = React.useMemo(() => {
+    return visibleEvents.find(e => e.id === currentEventId) || visibleEvents[0] || events[0];
+  }, [visibleEvents, currentEventId, events]);
 
   // Auth Modals State
   const [isSetPasswordModalOpen, setIsSetPasswordModalOpen] = React.useState(false);
-  const [setPasswordTargetTokenOrEmail, setSetPasswordTargetTokenOrEmail] = React.useState('');
+  const [setPasswordMode, setSetPasswordMode] = React.useState<SetPasswordMode>('token');
+  const [setPasswordToken, setSetPasswordToken] = React.useState('');
+  const [setPasswordTargetUser, setSetPasswordTargetUser] = React.useState<UserProfile | null>(null);
   const [isSetPasswordFirstAccess, setIsSetPasswordFirstAccess] = React.useState(true);
   const [isForgotPasswordModalOpen, setIsForgotPasswordModalOpen] = React.useState(false);
 
@@ -180,27 +207,54 @@ export default function App() {
   // 4. Persistence to LocalStorage
   useLocalStorageSync({ events, guests, categories, auditLogs, users, currentUser, currentEventId, appSettings });
 
-  // 4.1 Supabase Auth: restaura sessão no load e reage a SIGNED_OUT
+  // 4.1 Supabase Auth: restaura sessão no load e reage a SIGNED_OUT / PASSWORD_RECOVERY
   React.useEffect(() => {
     let mounted = true;
 
-    supabase.auth.getSession().then(async ({ data: { session } }) => {
-      if (!mounted) return;
-      if (session?.user?.email) {
-        const profile = await getDocByField<UserProfile>('users', 'email', session.user.email);
+    supabase.auth
+      .getSession()
+      .then(async ({ data: { session } }) => {
         if (!mounted) return;
-        if (profile && profile.status === 'active') {
-          setCurrentUser(profile);
+        if (session?.user?.email) {
+          const { user: profile, error } = await getUserByEmail(session.user.email);
+          if (!mounted) return;
+          if (!error) {
+            if (profile && profile.status === 'active') {
+              setCurrentUser(profile);
+            } else {
+              await supabase.auth.signOut();
+              setCurrentUser(null);
+            }
+          }
         } else {
-          await supabase.auth.signOut();
+          setCurrentUser(null);
         }
-      } else {
-        setCurrentUser(null);
-      }
-    });
+      })
+      .catch((err) => {
+        console.error('Erro ao restaurar sessão:', err);
+      })
+      .finally(() => {
+        if (mounted) setIsAuthChecking(false);
+      });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
-      if (event === 'SIGNED_OUT') setCurrentUser(null);
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
+      if (!mounted) return;
+      if (event === 'SIGNED_OUT') {
+        setCurrentUser(null);
+        return;
+      }
+      if (event === 'PASSWORD_RECOVERY' && session?.user?.email) {
+        const { user: profile } = await getUserByEmail(session.user.email);
+        if (!mounted) return;
+        if (profile && profile.status !== 'blocked') {
+          setCurrentUser(profile);
+          setSetPasswordMode('self');
+          setSetPasswordTargetUser(profile);
+          setSetPasswordToken('');
+          setIsSetPasswordFirstAccess(false);
+          setIsSetPasswordModalOpen(true);
+        }
+      }
     });
 
     return () => {
@@ -208,6 +262,13 @@ export default function App() {
       subscription.unsubscribe();
     };
   }, []);
+
+  // Redireciona automaticamente caso o perfil atual não tenha acesso à aba selecionada
+  React.useEffect(() => {
+    if (currentUser && !canAccessTab(currentUser.role, currentTab)) {
+      setCurrentTab(getDefaultTabForRole(currentUser.role));
+    }
+  }, [currentUser, currentTab]);
 
   // Real-Time Subscriptions for Multi-Device synchronization
   useSupabaseSync({ setEvents, setGuests, setCategories, setAuditLogs, setUsers });
@@ -361,74 +422,125 @@ export default function App() {
       lastLoginAt: new Date().toLocaleDateString('pt-BR') + ' ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
     };
     setCurrentUser(updatedUser);
+    setCurrentTab(getDefaultTabForRole(updatedUser.role));
     setUsers(prev => prev.map(u => u.id === user.id ? updatedUser : u));
     safeSetDoc('users', updatedUser.id, updatedUser);
     logAudit('guest_created', `Login efetuado no sistema por ${user.name} (${user.role})`);
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     if (currentUser) {
       logAudit('guest_created', `Logout efetuado por ${currentUser.name}`);
     }
-    supabase.auth.signOut();
+    await supabase.auth.signOut();
     setCurrentUser(null);
   };
 
   const handlePasswordSetSuccess = (updatedUser: UserProfile) => {
-    setUsers(prev => prev.map(u => u.id === updatedUser.id ? updatedUser : u));
+    setUsers(prev => {
+      const exists = prev.some(u => u.id === updatedUser.id);
+      return exists ? prev.map(u => u.id === updatedUser.id ? updatedUser : u) : [...prev, updatedUser];
+    });
     setCurrentUser(updatedUser);
-    safeSetDoc('users', updatedUser.id, updatedUser);
+    setCurrentTab(getDefaultTabForRole(updatedUser.role));
     logAudit('guest_updated', `Senha de acesso definida com sucesso para ${updatedUser.name}`);
   };
 
-  const handleAdminSendPasswordReset = (userId: string) => {
-    const targetUser = users.find(u => u.id === userId);
-    if (!targetUser) return { success: false, token: '', user: users[0] };
-
-    const token = generateSecureToken();
-    const updatedUser: UserProfile = {
-      ...targetUser,
-      resetToken: token,
-      resetRequestedAt: new Date().toLocaleDateString('pt-BR') + ' ' + new Date().toLocaleTimeString('pt-BR'),
-    };
-
-    setUsers(prev => prev.map(u => u.id === userId ? updatedUser : u));
-    safeSetDoc('users', userId, updatedUser);
-    logAudit('guest_updated', `Administrador gerou e enviou link de redefinição de senha para ${targetUser.name} (${targetUser.email})`);
-    return { success: true, token, user: updatedUser };
+  const handleAdminPasswordUpdated = (updatedUser: UserProfile) => {
+    setUsers(prev => prev.map(u => u.id === updatedUser.id ? updatedUser : u));
+    logAudit('guest_updated', `Administrador definiu senha de acesso para ${updatedUser.name}`);
   };
 
-  const handleTriggerResetLink = (email: string) => {
-    const cleanEmail = email.trim().toLowerCase();
-    const targetUser = users.find(u => u.email.toLowerCase() === cleanEmail);
-    if (!targetUser) {
-      return { success: false, error: 'Nenhum usuário cadastrado encontrado com este e-mail.' };
+  const handleAdminAddUser = async (payload: {
+    name: string;
+    email: string;
+    role: UserRole;
+    assignedGate: string;
+    assignedEventIds: string[];
+  }): Promise<{ success: boolean; user?: UserProfile; error?: string }> => {
+    try {
+      const res = await authFetch('/api/auth/admin/create-user', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const body = await res.json().catch(() => ({} as any));
+      if (!res.ok || !body.success || !body.user) {
+        return { success: false, error: body.error || 'Erro ao cadastrar membro.' };
+      }
+      const created: UserProfile = body.user;
+      setUsers(prev => [...prev, created]);
+      logAudit('guest_created', `Novo membro adicionado à equipe: ${created.name} (${created.role}) com link de 1º acesso gerado`);
+      return { success: true, user: created };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Falha de comunicação com o servidor.' };
     }
-
-    const token = generateSecureToken();
-    const updatedUser: UserProfile = {
-      ...targetUser,
-      resetToken: token,
-      resetRequestedAt: new Date().toLocaleDateString('pt-BR') + ' ' + new Date().toLocaleTimeString('pt-BR'),
-    };
-
-    setUsers(prev => prev.map(u => u.id === targetUser.id ? updatedUser : u));
-    safeSetDoc('users', targetUser.id, updatedUser);
-    logAudit('guest_updated', `Solicitação de redefinição de senha disparada para ${targetUser.name}`);
-    return { success: true, user: updatedUser, token };
   };
 
-  const handleDeleteUser = (userId: string) => {
+  const handleAdminSendPasswordReset = async (
+    userId: string
+  ): Promise<{ success: boolean; token?: string; user?: UserProfile; error?: string }> => {
+    try {
+      const res = await authFetch('/api/auth/admin/reset-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId }),
+      });
+      const body = await res.json().catch(() => ({} as any));
+      if (!res.ok || !body.success || !body.user || !body.token) {
+        return { success: false, error: body.error || 'Erro ao gerar link de redefinição.' };
+      }
+      const updatedUser: UserProfile = body.user;
+      setUsers(prev => prev.map(u => u.id === userId ? updatedUser : u));
+      logAudit('guest_updated', `Administrador gerou link de redefinição de senha para ${updatedUser.name} (${updatedUser.email})`);
+      return { success: true, token: body.token, user: updatedUser };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Falha de comunicação com o servidor.' };
+    }
+  };
+
+  const handleDeleteUser = async (userId: string): Promise<{ success: boolean; error?: string }> => {
     const target = users.find(u => u.id === userId);
-    if (!target) return;
-    setUsers(prev => prev.filter(u => u.id !== userId));
-    safeDeleteDoc('users', userId);
-    logAudit('guest_blocked', `Acesso de usuário revogado/excluído: ${target.name}`);
+    try {
+      const res = await authFetch(`/api/auth/admin/users/${encodeURIComponent(userId)}`, {
+        method: 'DELETE',
+      });
+      const body = await res.json().catch(() => ({} as any));
+      if (!res.ok || !body.success) {
+        return { success: false, error: body.error || 'Erro ao remover membro.' };
+      }
+      setUsers(prev => prev.filter(u => u.id !== userId));
+      if (target) {
+        logAudit('guest_blocked', `Acesso de usuário revogado/excluído: ${target.name}`);
+      }
+      return { success: true };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Falha de comunicação com o servidor.' };
+    }
   };
 
-  const handleOpenSetPassword = (tokenOrEmail: string, isFirstAccess: boolean) => {
-    setSetPasswordTargetTokenOrEmail(tokenOrEmail);
+  const handleOpenSetPassword = (token: string, isFirstAccess: boolean) => {
+    setSetPasswordMode('token');
+    setSetPasswordToken(token);
+    setSetPasswordTargetUser(null);
     setIsSetPasswordFirstAccess(isFirstAccess);
+    setIsSetPasswordModalOpen(true);
+  };
+
+  const handleOpenAdminSetPassword = (target: UserProfile) => {
+    setSetPasswordMode('admin_target');
+    setSetPasswordTargetUser(target);
+    setSetPasswordToken('');
+    setIsSetPasswordFirstAccess(target.status === 'pending_password');
+    setIsSetPasswordModalOpen(true);
+  };
+
+  const handleOpenSelfChangePassword = () => {
+    if (!currentUser) return;
+    setSetPasswordMode('self');
+    setSetPasswordTargetUser(currentUser);
+    setSetPasswordToken('');
+    setIsSetPasswordFirstAccess(false);
     setIsSetPasswordModalOpen(true);
   };
   const currentEventGuests = React.useMemo(() => {
@@ -938,8 +1050,8 @@ export default function App() {
     logAudit('guest_blocked', `Participante excluído permanentemente: "${guest.name}" (${guest.publicCode})`, guest.id, guest.name, 'warning');
   };
 
-  // Handle guest RSVP update from Public Landing Page
-  const handleUpdateGuestRsvp = (guestId: string, isConfirmed: boolean) => {
+  // Handle guest RSVP update from Public Landing Page (persisted via backend to bypass anon RLS)
+  const handleUpdateGuestRsvp = async (guestId: string, isConfirmed: boolean) => {
     const targetGuest = guests.find(g => g.id === guestId);
     if (!targetGuest) return;
 
@@ -951,45 +1063,22 @@ export default function App() {
 
     setGuests(prev => prev.map(g => g.id === guestId ? updated : g));
     try {
-      safeSetDoc('guests', guestId, updated);
+      const res = await apiFetch('/api/public/rsvp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          guestId,
+          code: publicRouteCode || targetGuest.publicCode,
+          isConfirmed,
+        }),
+      });
+      if (!res.ok) {
+        console.warn('RSVP remote persistence returned:', res.status);
+      }
     } catch (e) {
-      console.error('Error updating RSVP in Supabase', e);
+      console.error('Error updating RSVP via API', e);
     }
-    logAudit(
-      'guest_updated',
-      `Convidado ${targetGuest.name} ${isConfirmed ? 'confirmou presença' : 'informou ausência'} pela Landing Page do Evento`,
-      targetGuest.id,
-      targetGuest.name,
-      isConfirmed ? 'success' : 'warning'
-    );
   };
-
-  // Render Portaria Scanner Full-Screen (Mobile-First, No Sidebar)
-  if (isPortariaRoute) {
-    // Filter guests by user's assigned events (if any)
-    const assignedEventIds = currentUser?.assignedEventIds || [];
-    const portariaGuests = assignedEventIds.length > 0
-      ? guests.filter(g => g.eventId && assignedEventIds.includes(g.eventId))
-      : guests;
-
-    return (
-      <div className="h-[100dvh] w-screen overflow-y-auto bg-slate-950 overscroll-contain">
-        <React.Suspense fallback={
-          <div className="h-full w-full flex items-center justify-center">
-            <div className="w-12 h-12 border-4 border-amber-500 border-t-transparent rounded-full animate-spin" />
-          </div>
-        }>
-          <PortariaScannerView
-            event={currentEvent}
-            guests={portariaGuests}
-            categories={categories}
-            currentUser={currentUser!}
-            onPerformCheckIn={handlePerformCheckIn}
-          />
-        </React.Suspense>
-      </div>
-    );
-  }
 
   // Render Public Guest Invite Page or General Event Landing Page if requested
   if (isPublicRoute) {
@@ -1050,36 +1139,66 @@ export default function App() {
     );
   }
 
-  // If not logged in, render Authentication Screen (Login)
+  // Wait for Supabase session restoration before deciding login vs app
+  if (isAuthChecking) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6 text-center select-none">
+        <div className="w-10 h-10 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mb-3" />
+        <p className="text-xs text-slate-400 font-medium">Verificando sessão...</p>
+      </div>
+    );
+  }
+
+  // If not logged in, render Authentication Screen (Login) — protects both Painel and /portaria
   if (!currentUser) {
     return (
       <>
         <LoginView
-          users={users}
           onLogin={handleLogin}
-          onOpenSetPassword={handleOpenSetPassword}
+          onOpenSetPassword={(token = '', isFirst = true) => handleOpenSetPassword(token, isFirst)}
           onOpenForgotPassword={() => setIsForgotPasswordModalOpen(true)}
         />
 
-        {/* Set / Create Password Modal (for 1st access or reset) */}
+        {/* Set / Create Password Modal (for 1st access or reset via token) */}
         <SetPasswordModal
           isOpen={isSetPasswordModalOpen}
           onClose={() => setIsSetPasswordModalOpen(false)}
-          users={users}
-          initialTokenOrEmail={setPasswordTargetTokenOrEmail}
+          mode={setPasswordMode}
+          initialToken={setPasswordToken}
+          targetUser={setPasswordTargetUser}
           isFirstAccess={isSetPasswordFirstAccess}
           onPasswordSetSuccess={handlePasswordSetSuccess}
+          onAdminPasswordUpdated={handleAdminPasswordUpdated}
         />
 
         {/* Forgot Password Modal */}
         <ForgotPasswordModal
           isOpen={isForgotPasswordModalOpen}
           onClose={() => setIsForgotPasswordModalOpen(false)}
-          users={users}
-          onTriggerResetLink={handleTriggerResetLink}
-          onOpenSetPasswordWithToken={(token) => handleOpenSetPassword(token, false)}
+          onOpenSetPasswordWithToken={() => handleOpenSetPassword('', false)}
         />
       </>
+    );
+  }
+
+  // Render Portaria Scanner Full-Screen (Mobile-First, No Sidebar, Authenticated)
+  if (isPortariaRoute) {
+    return (
+      <div className="h-[100dvh] w-screen overflow-y-auto bg-slate-950 overscroll-contain">
+        <React.Suspense fallback={
+          <div className="h-full w-full flex items-center justify-center">
+            <div className="w-12 h-12 border-4 border-amber-500 border-t-transparent rounded-full animate-spin" />
+          </div>
+        }>
+          <PortariaScannerView
+            event={currentEvent}
+            guests={currentEventGuests}
+            categories={currentEventCategories}
+            currentUser={currentUser}
+            onPerformCheckIn={handlePerformCheckIn}
+          />
+        </React.Suspense>
+      </div>
     );
   }
 
@@ -1088,7 +1207,7 @@ export default function App() {
       {/* Top Header */}
       <Header
         event={currentEvent}
-        allEvents={events}
+        allEvents={visibleEvents}
         onSelectEvent={handleSelectEvent}
         onOpenCreateEventModal={() => {
           setEditingEvent(null);
@@ -1096,8 +1215,6 @@ export default function App() {
         }}
         onNavigateToEventsHub={() => setCurrentTab('events_hub')}
         currentUser={currentUser}
-        allUsers={users}
-        onSelectUser={setCurrentUser}
         onOpenSpecModal={() => setIsSpecModalOpen(true)}
         onOpenPublicInvite={() => {
           const sample = currentEventGuests[0] || guests[0];
@@ -1109,7 +1226,7 @@ export default function App() {
         }}
         onOpenQuickScanner={() => setCurrentTab('scanner')}
         onLogout={handleLogout}
-        onChangePassword={() => handleOpenSetPassword(currentUser.email, false)}
+        onChangePassword={handleOpenSelfChangePassword}
       />
 
       <div className="flex-1 flex overflow-hidden">
@@ -1120,7 +1237,7 @@ export default function App() {
           userRole={currentUser.role}
           pendingCheckInCount={currentEventGuests.filter(g => !g.isCheckedIn).length}
           totalGuests={currentEventGuests.length}
-          totalEventsCount={events.length}
+          totalEventsCount={visibleEvents.length}
           currentEvent={currentEvent}
           onOpenCreateEventModal={() => {
             setEditingEvent(null);
@@ -1136,7 +1253,7 @@ export default function App() {
             </div>
           }>
           {/* 0. Hub de Todos os Eventos */}
-          {currentTab === 'events_hub' && (
+          {currentTab === 'events_hub' && canAccessTab(currentUser.role, 'events_hub') && (
             <EventsHubView
               events={events}
               currentEventId={currentEventId}
@@ -1162,7 +1279,7 @@ export default function App() {
           )}
 
           {/* 1. Painel do Evento Selecionado */}
-          {currentTab === 'dashboard' && (
+          {currentTab === 'dashboard' && canAccessTab(currentUser.role, 'dashboard') && (
             <DashboardView
               event={currentEvent}
               guests={currentEventGuests}
@@ -1176,7 +1293,7 @@ export default function App() {
           )}
 
           {/* 2. Lista de Participantes & Check-in */}
-          {currentTab === 'guests' && (
+          {currentTab === 'guests' && canAccessTab(currentUser.role, 'guests') && (
             <GuestListView
               guests={currentEventGuests}
               categories={currentEventCategories}
@@ -1193,7 +1310,7 @@ export default function App() {
           )}
 
           {/* 3. Central de Disparos de Convites */}
-          {currentTab === 'dispatch' && (
+          {currentTab === 'dispatch' && canAccessTab(currentUser.role, 'dispatch') && (
             <DispatchCenterView
               guests={currentEventGuests}
               event={currentEvent}
@@ -1215,7 +1332,7 @@ export default function App() {
           )}
 
           {/* 4. Editor Visual de Layout do Convite */}
-          {currentTab === 'invite_editor' && (
+          {currentTab === 'invite_editor' && canAccessTab(currentUser.role, 'invite_editor') && (
             <InviteEditorView
               event={currentEvent}
               categories={currentEventCategories}
@@ -1237,7 +1354,7 @@ export default function App() {
           )}
 
           {/* 4.1 Página do Evento (Landing Page com Horários, Cardápio, Local e RSVP) */}
-          {currentTab === 'landing_page' && (
+          {currentTab === 'landing_page' && canAccessTab(currentUser.role, 'landing_page') && (
             <EventLandingPageView
               event={currentEvent}
               categories={currentEventCategories}
@@ -1267,7 +1384,7 @@ export default function App() {
           )}
 
           {/* 4.1 Concierge IA & Treinamento Gemini */}
-          {currentTab === 'ai_concierge' && (
+          {currentTab === 'ai_concierge' && canAccessTab(currentUser.role, 'ai_concierge') && (
             <EventAiConciergeView
               event={currentEvent}
               appSettings={appSettings}
@@ -1284,7 +1401,7 @@ export default function App() {
           )}
 
           {/* 4.2 Envio de Convites em Massa (Broadcast) */}
-          {currentTab === 'broadcast' && (
+          {currentTab === 'broadcast' && canAccessTab(currentUser.role, 'broadcast') && (
             <BroadcastView
               event={currentEvent}
               guests={currentEventGuests}
@@ -1292,7 +1409,7 @@ export default function App() {
           )}
 
           {/* 5. Leitor QR de Portaria PWA */}
-          {currentTab === 'scanner' && (
+          {currentTab === 'scanner' && canAccessTab(currentUser.role, 'scanner') && (
             <PortariaScannerView
               event={currentEvent}
               guests={currentEventGuests}
@@ -1303,7 +1420,7 @@ export default function App() {
           )}
 
           {/* 6. Construtor de Formulário de Inscrição */}
-          {currentTab === 'form_builder' && (
+          {currentTab === 'form_builder' && canAccessTab(currentUser.role, 'form_builder') && (
             <FormBuilderView
               fields={formFields}
               onSaveFields={(updated) => {
@@ -1314,7 +1431,7 @@ export default function App() {
           )}
 
           {/* 7. Auditoria, Segurança & Gestão de Dados */}
-          {currentTab === 'logs' && (
+          {currentTab === 'logs' && canAccessTab(currentUser.role, 'logs') && (
             <AuditLogsView 
               logs={currentEventLogs}
               currentEvent={currentEvent}
@@ -1327,15 +1444,12 @@ export default function App() {
           )}
 
           {/* 8. Equipe & Permissões */}
-          {currentTab === 'settings' && (
+          {currentTab === 'settings' && canAccessTab(currentUser.role, 'settings') && (
             <TeamSettingsView
               users={users}
               events={events}
-              onAddUser={(newUser) => {
-                setUsers(prev => [...prev, newUser]);
-                safeSetDoc('users', newUser.id, newUser);
-                logAudit('guest_created', `Novo membro adicionado à equipe: ${newUser.name} (${newUser.role}) com link de 1º acesso enviado`);
-              }}
+              currentUser={currentUser}
+              onAddUser={handleAdminAddUser}
               onUpdateRole={(userId, newRole) => {
                 setUsers(users.map(u => u.id === userId ? { ...u, role: newRole } : u));
                 const target = users.find(u => u.id === userId);
@@ -1350,12 +1464,12 @@ export default function App() {
               }}
               onDeleteUser={handleDeleteUser}
               onAdminSendPasswordReset={handleAdminSendPasswordReset}
-              onOpenSetPasswordModal={handleOpenSetPassword}
+              onOpenAdminSetPassword={handleOpenAdminSetPassword}
             />
           )}
 
           {/* 8.5 Configurações Gerais do Sistema */}
-          {currentTab === 'admin_settings' && (
+          {currentTab === 'admin_settings' && canAccessTab(currentUser.role, 'admin_settings') && (
             <AdminSettingsView
               settings={appSettings}
               onUpdateSettings={setAppSettings}
@@ -1363,7 +1477,7 @@ export default function App() {
           )}
 
           {/* 9. Especificação Técnica Completa */}
-          {currentTab === 'spec' && (
+          {currentTab === 'spec' && canAccessTab(currentUser.role, 'spec') && (
             <div className="p-4 sm:p-6 lg:p-8 max-w-5xl mx-auto space-y-4">
               <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
@@ -1388,19 +1502,19 @@ export default function App() {
       <SetPasswordModal
         isOpen={isSetPasswordModalOpen}
         onClose={() => setIsSetPasswordModalOpen(false)}
-        users={users}
-        initialTokenOrEmail={setPasswordTargetTokenOrEmail}
+        mode={setPasswordMode}
+        initialToken={setPasswordToken}
+        targetUser={setPasswordTargetUser}
         isFirstAccess={isSetPasswordFirstAccess}
         onPasswordSetSuccess={handlePasswordSetSuccess}
+        onAdminPasswordUpdated={handleAdminPasswordUpdated}
       />
 
       {/* Forgot Password Modal */}
       <ForgotPasswordModal
         isOpen={isForgotPasswordModalOpen}
         onClose={() => setIsForgotPasswordModalOpen(false)}
-        users={users}
-        onTriggerResetLink={handleTriggerResetLink}
-        onOpenSetPasswordWithToken={(token) => handleOpenSetPassword(token, false)}
+        onOpenSetPasswordWithToken={() => handleOpenSetPassword('', false)}
       />
 
       {/* Modal de Criação / Edição de Evento */}

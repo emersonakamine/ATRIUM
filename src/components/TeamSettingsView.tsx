@@ -23,28 +23,40 @@ import {
 interface TeamSettingsViewProps {
   users: UserProfile[];
   events: EventData[];
-  onAddUser: (user: UserProfile) => void;
+  currentUser: UserProfile;
+  onAddUser: (data: {
+    name: string;
+    email: string;
+    role: UserRole;
+    assignedGate: string;
+    assignedEventIds: string[];
+  }) => Promise<{ success: boolean; user?: UserProfile; error?: string }>;
   onUpdateRole: (userId: string, role: UserRole) => void;
   onUpdateAssignedEvents: (userId: string, eventIds: string[]) => void;
-  onDeleteUser: (userId: string) => void;
-  onAdminSendPasswordReset: (userId: string) => { success: boolean; token: string; user: UserProfile };
-  onOpenSetPasswordModal: (tokenOrEmail: string, isFirstAccess: boolean) => void;
+  onDeleteUser: (userId: string) => Promise<{ success: boolean; error?: string }>;
+  onAdminSendPasswordReset: (
+    userId: string
+  ) => Promise<{ success: boolean; token?: string; user?: UserProfile; error?: string }>;
+  onOpenAdminSetPassword: (user: UserProfile) => void;
 }
 
 export const TeamSettingsView: React.FC<TeamSettingsViewProps> = ({
   users,
   events,
+  currentUser,
   onAddUser,
   onUpdateRole,
   onUpdateAssignedEvents,
   onDeleteUser,
   onAdminSendPasswordReset,
-  onOpenSetPasswordModal,
+  onOpenAdminSetPassword,
 }) => {
   const [showModal, setShowModal] = React.useState(false);
   const [invitedFeedbackUser, setInvitedFeedbackUser] = React.useState<UserProfile | null>(null);
   const [resetFeedbackUser, setResetFeedbackUser] = React.useState<{ user: UserProfile; token: string } | null>(null);
   const [copiedToken, setCopiedToken] = React.useState<string | null>(null);
+  const [actionError, setActionError] = React.useState<string | null>(null);
+  const [busyAction, setBusyAction] = React.useState(false);
 
   const [newUser, setNewUser] = React.useState<{
     name: string;
@@ -60,38 +72,59 @@ export const TeamSettingsView: React.FC<TeamSettingsViewProps> = ({
     assignedEventIds: [],
   });
 
-  const handleCreate = (e: React.FormEvent) => {
+  const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newUser.name.trim() || !newUser.email.trim()) return;
-
-    const token = `inv_${Math.random().toString(36).substring(2, 10)}`;
-    const createdUser: UserProfile = {
-      id: `usr_${Date.now()}`,
-      name: newUser.name,
-      email: newUser.email.trim().toLowerCase(),
-      role: newUser.role,
-      assignedGate: newUser.assignedGate,
-      assignedEventIds: newUser.assignedEventIds,
-      status: 'pending_password',
-      inviteToken: token,
-      invitedAt: new Date().toLocaleDateString('pt-BR') + ' ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-    };
-
-    onAddUser(createdUser);
-    setShowModal(false);
-    setNewUser({ name: '', email: '', role: 'gate', assignedGate: 'Portaria Principal A', assignedEventIds: [] });
-    setInvitedFeedbackUser(createdUser);
-  };
-
-  const handleTriggerReset = (user: UserProfile) => {
-    const res = onAdminSendPasswordReset(user.id);
-    if (res.success) {
-      setResetFeedbackUser({ user: res.user, token: res.token });
+    if (!newUser.name.trim() || !newUser.email.trim() || busyAction) return;
+    setActionError(null);
+    setBusyAction(true);
+    try {
+      const res = await onAddUser({
+        name: newUser.name.trim(),
+        email: newUser.email.trim().toLowerCase(),
+        role: newUser.role,
+        assignedGate: newUser.assignedGate,
+        assignedEventIds: newUser.assignedEventIds,
+      });
+      if (!res.success || !res.user) {
+        setActionError(res.error || 'Erro ao cadastrar membro.');
+        return;
+      }
+      setShowModal(false);
+      setNewUser({ name: '', email: '', role: 'gate', assignedGate: 'Portaria Principal A', assignedEventIds: [] });
+      setInvitedFeedbackUser(res.user);
+    } finally {
+      setBusyAction(false);
     }
   };
 
-  const copyLink = (token: string) => {
-    const fullUrl = `${window.location.origin}/#create-password?token=${token}`;
+  const handleTriggerReset = async (user: UserProfile) => {
+    if (busyAction) return;
+    setActionError(null);
+    setBusyAction(true);
+    try {
+      const res = await onAdminSendPasswordReset(user.id);
+      if (res.success && res.user && res.token) {
+        setResetFeedbackUser({ user: res.user, token: res.token });
+      } else {
+        setActionError(res.error || 'Erro ao gerar link de redefinição.');
+      }
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleRemoveUser = async (user: UserProfile) => {
+    if (!confirm(`Deseja remover o acesso de ${user.name}?`)) return;
+    setActionError(null);
+    const res = await onDeleteUser(user.id);
+    if (!res.success) {
+      setActionError(res.error || 'Erro ao remover membro.');
+    }
+  };
+
+  const copyLink = (token: string, isReset = false) => {
+    const hashRoute = isReset ? '#reset-password' : '#create-password';
+    const fullUrl = `${window.location.origin}/${hashRoute}?token=${encodeURIComponent(token)}`;
     navigator.clipboard.writeText(fullUrl);
     setCopiedToken(token);
     setTimeout(() => setCopiedToken(null), 2000);
@@ -112,7 +145,10 @@ export const TeamSettingsView: React.FC<TeamSettingsViewProps> = ({
         </div>
 
         <button
-          onClick={() => setShowModal(true)}
+          onClick={() => {
+            setActionError(null);
+            setShowModal(true);
+          }}
           className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl font-bold shadow-xs cursor-pointer active:scale-95 transition-all"
           id="btn-invite-team-member"
         >
@@ -120,6 +156,13 @@ export const TeamSettingsView: React.FC<TeamSettingsViewProps> = ({
           <span>Convidar Membro da Equipe</span>
         </button>
       </div>
+
+      {actionError && (
+        <div className="p-3.5 bg-red-50 border border-red-200 rounded-xl text-red-700 text-xs font-medium flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 text-red-500 shrink-0" />
+          <span>{actionError}</span>
+        </div>
+      )}
 
       {/* Role Matrix Description Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -278,13 +321,9 @@ export const TeamSettingsView: React.FC<TeamSettingsViewProps> = ({
                         </button>
 
                         {/* Delete User */}
-                        {users.length > 1 && (
+                        {users.length > 1 && user.id !== currentUser.id && (
                           <button
-                            onClick={() => {
-                              if (confirm(`Deseja remover o acesso de ${user.name}?`)) {
-                                onDeleteUser(user.id);
-                              }
-                            }}
+                            onClick={() => handleRemoveUser(user)}
                             title="Remover membro"
                             className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
                           >
@@ -460,7 +499,7 @@ export const TeamSettingsView: React.FC<TeamSettingsViewProps> = ({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => invitedFeedbackUser.inviteToken && copyLink(invitedFeedbackUser.inviteToken)}
+                  onClick={() => invitedFeedbackUser.inviteToken && copyLink(invitedFeedbackUser.inviteToken, false)}
                   className="flex-1 py-2 px-3 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
                 >
                   <Copy className="w-3.5 h-3.5 text-slate-500" />
@@ -469,14 +508,14 @@ export const TeamSettingsView: React.FC<TeamSettingsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    const token = invitedFeedbackUser.inviteToken || invitedFeedbackUser.email;
+                    const target = invitedFeedbackUser;
                     setInvitedFeedbackUser(null);
-                    onOpenSetPasswordModal(token, true);
+                    onOpenAdminSetPassword(target);
                   }}
                   className="flex-1 py-2 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Criar Senha Agora</span>
+                  <span>Definir Senha Agora</span>
                 </button>
               </div>
             </div>
@@ -519,7 +558,7 @@ export const TeamSettingsView: React.FC<TeamSettingsViewProps> = ({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => copyLink(resetFeedbackUser.token)}
+                  onClick={() => copyLink(resetFeedbackUser.token, true)}
                   className="flex-1 py-2 px-3 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
                 >
                   <Copy className="w-3.5 h-3.5 text-slate-500" />
@@ -528,9 +567,9 @@ export const TeamSettingsView: React.FC<TeamSettingsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    const token = resetFeedbackUser.token;
+                    const target = resetFeedbackUser.user;
                     setResetFeedbackUser(null);
-                    onOpenSetPasswordModal(token, false);
+                    onOpenAdminSetPassword(target);
                   }}
                   className="flex-1 py-2 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
                 >

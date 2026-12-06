@@ -28,6 +28,7 @@ import {
   User,
   Wand2
 } from 'lucide-react';
+import { aiChat, aiProviderLabel } from '../services/aiChat';
 import { EventData, EventAiConfig, EventFaqItem, AuditActionType, AppSettings } from '../types';
 
 const PERSONA_PRESETS: Record<string, { label: string; description: string; systemPrompt: string; tone: EventAiConfig['tone'] }> = {
@@ -77,7 +78,13 @@ export const EventAiConciergeView: React.FC<EventAiConciergeViewProps> = ({
   onLogAudit,
 }) => {
   const [activeSubTab, setActiveSubTab] = React.useState<'training' | 'simulator' | 'webhook'>('training');
-  
+
+  const aiProvider = appSettings.ai;
+  const aiReady = !!aiProvider && (
+    aiProvider.provider === 'lucy'
+    || (aiProvider.provider === 'custom' ? !!aiProvider.baseUrl : !!aiProvider.apiKey)
+  );
+
   // Default config if not present
   const initialConfig: EventAiConfig = React.useMemo(() => {
     return event.aiConfig || {
@@ -247,39 +254,22 @@ FAQ DO EVENTO:
 ${config.faqs.map(f => `- P: ${f.question}\n  R: ${f.answer}`).join('\n')}` : ''}
 `;
 
-      // Call Groq API directly from frontend
-      if (appSettings.groqApiKey) {
-        const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${appSettings.groqApiKey}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            model: appSettings.groqModel || 'openai/gpt-oss-120b',
-            messages: [
-              { role: 'system', content: `${systemPrompt}\n\n${eventKnowledge}` },
-              ...chatMessages.slice(-6).map(m => ({
-                role: m.sender === 'bot' ? 'assistant' : 'user',
-                content: m.text,
-              })),
-              { role: 'user', content: text },
-            ],
-            temperature: 0.7,
-            max_tokens: 1024,
-          }),
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          const botReply = data.choices?.[0]?.message?.content || config.fallbackMessage;
-          setChatMessages(prev => [
-            ...prev,
-            { sender: 'bot', text: botReply, time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) },
-          ]);
-          setIsBotThinking(false);
-          return;
-        }
+      // Call AI via unified provider layer (backend /api/ai/chat)
+      if (aiReady) {
+        const botReply = await aiChat(aiProvider, [
+          { role: 'system', content: `${systemPrompt}\n\n${eventKnowledge}` },
+          ...chatMessages.slice(-6).map(m => ({
+            role: (m.sender === 'bot' ? 'assistant' : 'user') as 'assistant' | 'user',
+            content: m.text,
+          })),
+          { role: 'user' as const, content: text },
+        ]);
+        setChatMessages(prev => [
+          ...prev,
+          { sender: 'bot', text: botReply, time: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) },
+        ]);
+        setIsBotThinking(false);
+        return;
       }
 
       // Fallback: local contextual response
@@ -362,7 +352,7 @@ ${config.faqs.map(f => `- P: ${f.question}\n  R: ${f.answer}`).join('\n')}` : ''
               <Bot className="w-6 h-6" />
             </div>
             <span className="text-xs uppercase font-bold tracking-widest px-2.5 py-0.5 rounded-full bg-purple-500/30 text-purple-200 border border-purple-400/40">
-              Powered by {appSettings.groqApiKey ? 'Groq AI' : 'Groq AI (Configure a API Key)'}
+              Powered by {aiReady ? aiProviderLabel(aiProvider) : 'IA (Configure nas Configurações)'}
             </span>
           </div>
           <h1 className="text-2xl font-black tracking-tight flex items-center gap-2">
@@ -791,7 +781,7 @@ ${config.faqs.map(f => `- P: ${f.question}\n  R: ${f.answer}`).join('\n')}` : ''
               <div className="p-3 bg-purple-50 rounded-xl border border-purple-100 text-[11px] text-purple-900 space-y-1">
                 <div className="font-bold flex items-center gap-1">
                   <Bot className="w-3.5 h-3.5" />
-                  <span>Modelo Ativo: {appSettings.groqModel || 'openai/gpt-oss-120b'}</span>
+                  <span>Modelo Ativo: {aiReady ? `${aiProviderLabel(aiProvider)}${aiProvider.model ? ` • ${aiProvider.model}` : ''}` : 'IA não configurada'}</span>
                 </div>
                 <p className="text-purple-700 leading-tight">
                   A IA utiliza as informações cadastradas na aba 1 para gerar respostas humanizadas e contextuais.
@@ -813,7 +803,7 @@ ${config.faqs.map(f => `- P: ${f.question}\n  R: ${f.answer}`).join('\n')}` : ''
                     <div className="text-xs font-bold leading-tight">{config.botName || 'Concierge do Evento'}</div>
                     <div className="text-[10px] text-emerald-200 flex items-center gap-1">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                      <span>online • IA {appSettings.groqApiKey ? 'Groq' : 'Não configurada'}</span>
+                      <span>online • IA {aiReady ? aiProviderLabel(aiProvider) : 'Não configurada'}</span>
                     </div>
                   </div>
                 </div>

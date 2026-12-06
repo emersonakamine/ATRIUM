@@ -258,3 +258,24 @@ export async function getDocByField<T>(
   const rows = await getDocsWhere<T>(collection, field, value);
   return rows[0] ?? null;
 }
+
+export async function getUserByEmail(
+  email: string
+): Promise<{ user: UserProfile | null; error?: string }> {
+  try {
+    const clean = email.trim().toLowerCase();
+    const { data, error } = await supabase
+      .from('users')
+      .select('*')
+      .ilike('email', clean)
+      .limit(1);
+    if (error) {
+      handleDataError(error, OperationType.GET, `users/${clean}`);
+      return { user: null, error: error.message };
+    }
+    return { user: (data?.[0] as UserProfile) ?? null };
+  } catch (error) {
+    const err = handleDataError(error, OperationType.GET, 'users/email');
+    return { user: null, error: err.error };
+  }
+}

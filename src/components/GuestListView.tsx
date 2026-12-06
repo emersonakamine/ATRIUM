@@ -1,5 +1,6 @@
 import React from 'react';
 import { Guest, TicketCategory, EventData, AuditLog, UserProfile, AuditActionType } from '../types';
+import { canManageGuests } from '../utils/accessControl';
 import { CheckInProgressBar } from './CheckInProgressBar';
 import { sound } from '../utils/audio';
 import { generateQrDataUrl } from '../utils/qr';
@@ -72,6 +73,7 @@ export const GuestListView: React.FC<GuestListViewProps> = ({
   const [showAddModal, setShowAddModal] = React.useState(false);
   const [showColumnModal, setShowColumnModal] = React.useState(false);
   const [copiedField, setCopiedField] = React.useState<string | null>(null);
+  const allowManageGuests = canManageGuests(currentUser.role);
 
   // Column Visibility
   const [visibleColumns, setVisibleColumns] = React.useState({
@@ -260,37 +262,41 @@ export const GuestListView: React.FC<GuestListViewProps> = ({
               <span>Exportar</span>
             </button>
 
-            {/* Importar / Modelo de Planilha */}
-            <div className="inline-flex items-center rounded-lg border border-slate-300 bg-white p-0.5 shadow-xs">
-              <button
-                onClick={handleDownloadTemplateCSV}
-                title="Baixar planilha modelo .CSV pré-configurada para preencher no Excel"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-slate-700 hover:text-blue-700 hover:bg-blue-50 text-xs font-semibold rounded-md transition-colors cursor-pointer"
-                id="btn-download-model-csv"
-              >
-                <Download className="w-3.5 h-3.5 text-blue-600" />
-                <span>Planilha Modelo</span>
-              </button>
-              <div className="w-px h-4 bg-slate-200"></div>
-              <button
-                onClick={onOpenImportModal}
-                title="Fazer upload ou colar planilha preenchida"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-900 text-xs font-bold rounded-md transition-colors cursor-pointer"
-                id="btn-import-sheet"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5 text-blue-600" />
-                <span>Importar Planilha</span>
-              </button>
-            </div>
+            {allowManageGuests && (
+              <>
+                {/* Importar / Modelo de Planilha */}
+                <div className="inline-flex items-center rounded-lg border border-slate-300 bg-white p-0.5 shadow-xs">
+                  <button
+                    onClick={handleDownloadTemplateCSV}
+                    title="Baixar planilha modelo .CSV pré-configurada para preencher no Excel"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-slate-700 hover:text-blue-700 hover:bg-blue-50 text-xs font-semibold rounded-md transition-colors cursor-pointer"
+                    id="btn-download-model-csv"
+                  >
+                    <Download className="w-3.5 h-3.5 text-blue-600" />
+                    <span>Planilha Modelo</span>
+                  </button>
+                  <div className="w-px h-4 bg-slate-200"></div>
+                  <button
+                    onClick={onOpenImportModal}
+                    title="Fazer upload ou colar planilha preenchida"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-900 text-xs font-bold rounded-md transition-colors cursor-pointer"
+                    id="btn-import-sheet"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-blue-600" />
+                    <span>Importar Planilha</span>
+                  </button>
+                </div>
 
-            {/* Adicionar Participante */}
-            <button
-              onClick={() => setShowAddModal(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg shadow-xs transition-all cursor-pointer"
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              <span>Adicionar participantes</span>
-            </button>
+                {/* Adicionar Participante */}
+                <button
+                  onClick={() => setShowAddModal(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg shadow-xs transition-all cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Adicionar participantes</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -497,31 +503,35 @@ export const GuestListView: React.FC<GuestListViewProps> = ({
                               <Phone className="w-4 h-4" />
                             </button>
                             
-                            {/* Bloquear / Desbloquear Ingresso */}
-                            <button
-                              onClick={() => onBlockGuest(guest.id)}
-                              className={`p-1.5 rounded-lg transition-colors ${
-                                guest.status === 'blocked'
-                                  ? 'text-amber-600 hover:text-amber-700 bg-amber-50 hover:bg-amber-100'
-                                  : 'text-slate-400 hover:text-amber-600 hover:bg-amber-50'
-                              }`}
-                              title={guest.status === 'blocked' ? 'Desbloquear Ingresso (Permitir Entrada)' : 'Bloquear Ingresso (Impedir Entrada)'}
-                            >
-                              {guest.status === 'blocked' ? (
-                                <Unlock className="w-4 h-4" />
-                              ) : (
-                                <Ban className="w-4 h-4" />
-                              )}
-                            </button>
+                            {allowManageGuests && (
+                              <>
+                                {/* Bloquear / Desbloquear Ingresso */}
+                                <button
+                                  onClick={() => onBlockGuest(guest.id)}
+                                  className={`p-1.5 rounded-lg transition-colors ${
+                                    guest.status === 'blocked'
+                                      ? 'text-amber-600 hover:text-amber-700 bg-amber-50 hover:bg-amber-100'
+                                      : 'text-slate-400 hover:text-amber-600 hover:bg-amber-50'
+                                  }`}
+                                  title={guest.status === 'blocked' ? 'Desbloquear Ingresso (Permitir Entrada)' : 'Bloquear Ingresso (Impedir Entrada)'}
+                                >
+                                  {guest.status === 'blocked' ? (
+                                    <Unlock className="w-4 h-4" />
+                                  ) : (
+                                    <Ban className="w-4 h-4" />
+                                  )}
+                                </button>
 
-                            {/* Excluir Definitivamente */}
-                            <button
-                              onClick={() => setGuestToDelete(guest)}
-                              className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition-colors"
-                              title="Excluir Convidado Definitivamente"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                                {/* Excluir Definitivamente */}
+                                <button
+                                  onClick={() => setGuestToDelete(guest)}
+                                  className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition-colors"
+                                  title="Excluir Convidado Definitivamente"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </>
+                            )}
                           </div>
                         </td>
                       )}
@@ -708,18 +718,22 @@ export const GuestListView: React.FC<GuestListViewProps> = ({
             </div>
 
             <div className="pt-3 border-t border-slate-200 flex items-center justify-between">
-              <button
-                onClick={() => {
-                  onReissueQr(selectedGuest.id);
-                  alert('Novo QR Code gerado! O código antigo foi imediatamente invalidado.');
-                  setSelectedGuest(null);
-                }}
-                className="text-xs text-amber-600 hover:text-amber-700 font-semibold flex items-center gap-1 cursor-pointer"
-                title="Invalidar código atual e gerar um novo token antifraude"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Reemitir QR Code</span>
-              </button>
+              {allowManageGuests ? (
+                <button
+                  onClick={() => {
+                    onReissueQr(selectedGuest.id);
+                    alert('Novo QR Code gerado! O código antigo foi imediatamente invalidado.');
+                    setSelectedGuest(null);
+                  }}
+                  className="text-xs text-amber-600 hover:text-amber-700 font-semibold flex items-center gap-1 cursor-pointer"
+                  title="Invalidar código atual e gerar um novo token antifraude"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Reemitir QR Code</span>
+                </button>
+              ) : (
+                <div />
+              )}
 
               <button
                 onClick={() => setSelectedGuest(null)}

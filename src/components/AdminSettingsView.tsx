@@ -1,6 +1,7 @@
 import React from 'react';
-import { AppSettings, ChannelConfig } from '../types';
+import { AppSettings, ChannelConfig, AiProvider } from '../types';
 import { apiFetch } from '../services/api';
+import { aiChat, aiProviderLabel } from '../services/aiChat';
 import { 
   Settings, 
   Key, 
@@ -12,7 +13,8 @@ import {
   AlertCircle,
   Sparkles,
   MessageSquare,
-  Zap
+  Zap,
+  Link
 } from 'lucide-react';
 
 interface AdminSettingsViewProps {
@@ -24,6 +26,21 @@ const GROQ_MODELS = [
   { id: 'openai/gpt-oss-120b', name: 'GPT OSS 120B (Recomendado)', description: 'Modelo open-weight da OpenAI, 120B params, excelente qualidade' },
   { id: 'openai/gpt-oss-20b', name: 'GPT OSS 20B (Ultra-rápido)', description: '1000 t/s, ideal para respostas rápidas e alta demanda' },
 ];
+
+const AI_PROVIDERS: { id: AiProvider; name: string; description: string; keyUrl?: string; keyHint: string; needsKey: boolean }[] = [
+  { id: 'groq', name: 'Groq (Gratuito)', description: 'Rápida e gratuita. Ideal para começar.', keyUrl: 'https://console.groq.com', keyHint: 'gsk_...', needsKey: true },
+  { id: 'gemini', name: 'Google Gemini', description: 'Modelos Gemini do Google AI Studio.', keyUrl: 'https://aistudio.google.com/apikey', keyHint: 'AIza...', needsKey: true },
+  { id: 'openai', name: 'OpenAI (ChatGPT)', description: 'Modelos GPT oficiais da OpenAI.', keyUrl: 'https://platform.openai.com/api-keys', keyHint: 'sk-...', needsKey: true },
+  { id: 'lucy', name: 'Lucy (Servidor Local)', description: 'Sua assistente Lucy rodando no seu computador. Sem API key.', keyHint: '', needsKey: false },
+  { id: 'custom', name: 'API Personalizada (OpenAI-compatível)', description: 'Qualquer endpoint compatível: OpenRouter, Ollama, LM Studio, etc.', keyHint: 'sk-... (se exigir)', needsKey: false },
+];
+
+const PROVIDER_MODELS: Record<string, string[]> = {
+  gemini: ['gemini-2.5-flash', 'gemini-2.5-pro'],
+  openai: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini'],
+  custom: [],
+  lucy: [],
+};
 
 export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
   settings,
@@ -54,7 +71,13 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
   }, [settings]);
 
   const handleSave = () => {
-    onUpdateSettings(localSettings);
+    const toSave: AppSettings = {
+      ...localSettings,
+      ai: localSettings.ai || { provider: 'groq', apiKey: '', model: 'openai/gpt-oss-120b', baseUrl: '' },
+      groqApiKey: localSettings.ai?.apiKey || '',
+      groqModel: localSettings.ai?.model || 'openai/gpt-oss-120b',
+    };
+    onUpdateSettings(toSave);
     setSaveSuccess(true);
     setTimeout(() => setSaveSuccess(false), 3000);
   };
@@ -73,40 +96,28 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
   };
 
   const handleTestConnection = async () => {
-    if (!localSettings.groqApiKey.trim()) {
+    const ai = localSettings.ai;
+    const hasKey = ai.provider === 'lucy' || (ai.provider === 'custom' ? !!ai.baseUrl : !!ai.apiKey.trim());
+    if (!hasKey) {
       setTestStatus('error');
-      setTestMessage('Insira uma API Key válida primeiro.');
+      setTestMessage(
+        ai.provider === 'custom'
+          ? 'Informe a Base URL da API personalizada primeiro.'
+          : 'Insira uma API Key válida primeiro.'
+      );
       return;
     }
 
     setTestStatus('testing');
-    setTestMessage('Testando conexão com Groq...');
+    setTestMessage(`Testando conexão com ${aiProviderLabel(ai)}...`);
 
     try {
-      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${localSettings.groqApiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: localSettings.groqModel || 'openai/gpt-oss-120b',
-          messages: [{ role: 'user', content: 'Responda apenas: OK' }],
-          max_tokens: 10,
-        }),
-      });
-
-      if (res.ok) {
-        setTestStatus('success');
-        setTestMessage('Conexão OK! API Key válida e modelo funcionando.');
-      } else {
-        const err = await res.json().catch(() => ({}));
-        setTestStatus('error');
-        setTestMessage(`Erro ${res.status}: ${err.error?.message || 'API Key inválida ou modelo não disponível'}`);
-      }
-    } catch {
+      await aiChat(ai, [{ role: 'user', content: 'Responda apenas: OK' }], { maxTokens: 10 });
+      setTestStatus('success');
+      setTestMessage('Conexão OK! Provedor de IA funcionando.');
+    } catch (e: any) {
       setTestStatus('error');
-      setTestMessage('Erro de conexão. Verifique sua internet.');
+      setTestMessage(e?.message || 'Erro de conexão. Verifique a configuração.');
     }
   };
 
@@ -152,77 +163,212 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
         </div>
       </div>
 
-      {/* Groq API Configuration */}
+      {/* AI Provider Configuration */}
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
         <div className="p-5 border-b border-slate-100 bg-gradient-to-r from-indigo-50 to-purple-50">
           <div className="flex items-center gap-2">
             <Bot className="w-5 h-5 text-indigo-600" />
-            <h3 className="text-sm font-bold text-slate-900">Configuração da IA Concierge (Groq)</h3>
+            <h3 className="text-sm font-bold text-slate-900">Configuração da IA Concierge</h3>
           </div>
           <p className="text-[11px] text-slate-500 mt-1">
-            A API da Groq é usada para o Concierge IA responder seus convidados automaticamente. 
-            Obtenha sua chave em <a href="https://console.groq.com" target="_blank" rel="noopener" className="text-indigo-600 underline font-semibold">console.groq.com</a>
+            Escolha o provedor de IA que responderá seus convidados. O próximo dono do sistema só precisa trocar a API key aqui.
           </p>
         </div>
 
         <div className="p-5 space-y-5">
-          {/* API Key */}
+          {/* Provider Selection */}
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
-              <Key className="w-3.5 h-3.5 text-indigo-600" />
-              <span>Groq API Key</span>
-            </label>
-            <div className="relative">
-              <input
-                type={showApiKey ? 'text' : 'password'}
-                value={localSettings.groqApiKey}
-                onChange={(e) => setLocalSettings(prev => ({ ...prev, groqApiKey: e.target.value }))}
-                placeholder="gsk_..."
-                className="w-full p-2.5 pr-10 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 font-mono text-[11px] focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-              />
-              <button
-                type="button"
-                onClick={() => setShowApiKey(!showApiKey)}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
-              >
-                {showApiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
-            </div>
-            <p className="text-[10px] text-slate-400 mt-1">Nunca compartilhe esta chave. Ela fica salva apenas no navegador do administrador.</p>
-          </div>
-
-          {/* Model Selection */}
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-purple-600" />
-              <span>Modelo de IA</span>
+              <Bot className="w-3.5 h-3.5 text-indigo-600" />
+              <span>Provedor de IA</span>
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {GROQ_MODELS.map((model) => (
+              {AI_PROVIDERS.map((p) => (
                 <label
-                  key={model.id}
+                  key={p.id}
                   className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-all ${
-                    localSettings.groqModel === model.id
+                    localSettings.ai?.provider === p.id
                       ? 'border-indigo-400 bg-indigo-50 ring-1 ring-indigo-200'
                       : 'border-slate-200 hover:border-slate-300 bg-white'
                   }`}
                 >
                   <input
                     type="radio"
-                    name="groq-model"
-                    value={model.id}
-                    checked={localSettings.groqModel === model.id}
-                    onChange={(e) => setLocalSettings(prev => ({ ...prev, groqModel: e.target.value }))}
+                    name="ai-provider"
+                    value={p.id}
+                    checked={localSettings.ai?.provider === p.id}
+                    onChange={() => setLocalSettings(prev => ({
+                      ...prev,
+                      ai: {
+                        ...(prev.ai || { provider: 'groq', apiKey: '', model: '', baseUrl: '' }),
+                        provider: p.id,
+                        model: p.id === 'groq'
+                          ? ((prev.ai?.model || '').startsWith('openai/') ? prev.ai.model : 'openai/gpt-oss-120b')
+                          : (PROVIDER_MODELS[p.id]?.[0] ?? prev.ai?.model ?? ''),
+                      },
+                    }))}
                     className="mt-0.5 text-indigo-600 focus:ring-indigo-500"
                   />
                   <div>
-                    <div className="text-[11px] font-bold text-slate-800">{model.name}</div>
-                    <div className="text-[10px] text-slate-500">{model.description}</div>
+                    <div className="text-[11px] font-bold text-slate-800">{p.name}</div>
+                    <div className="text-[10px] text-slate-500">{p.description}</div>
                   </div>
                 </label>
               ))}
             </div>
           </div>
+
+          {/* API Key */}
+          {(localSettings.ai?.provider || 'groq') !== 'lucy' && (
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
+                <Key className="w-3.5 h-3.5 text-indigo-600" />
+                <span>
+                  API Key
+                  {!AI_PROVIDERS.find(p => p.id === (localSettings.ai?.provider || 'groq'))?.needsKey && ' (opcional)'}
+                </span>
+              </label>
+              <div className="relative">
+                <input
+                  type={showApiKey ? 'text' : 'password'}
+                  value={localSettings.ai?.apiKey || ''}
+                  onChange={(e) => setLocalSettings(prev => ({
+                    ...prev,
+                    ai: { ...(prev.ai || { provider: 'groq', apiKey: '', model: '', baseUrl: '' }), apiKey: e.target.value },
+                  }))}
+                  placeholder={AI_PROVIDERS.find(p => p.id === (localSettings.ai?.provider || 'groq'))?.keyHint}
+                  className="w-full p-2.5 pr-10 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 font-mono text-[11px] focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowApiKey(!showApiKey)}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  {showApiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+              <p className="text-[10px] text-slate-400 mt-1">
+                Nunca compartilhe esta chave. Ela fica salva apenas no navegador do administrador.
+                {AI_PROVIDERS.find(p => p.id === (localSettings.ai?.provider || 'groq'))?.keyUrl && (
+                  <> Obtenha sua chave em{' '}
+                    <a
+                      href={AI_PROVIDERS.find(p => p.id === (localSettings.ai?.provider || 'groq'))?.keyUrl}
+                      target="_blank"
+                      rel="noopener"
+                      className="text-indigo-600 underline font-semibold"
+                    >
+                      {AI_PROVIDERS.find(p => p.id === (localSettings.ai?.provider || 'groq'))?.keyUrl?.replace('https://', '')}
+                    </a>
+                  </>
+                )}
+              </p>
+            </div>
+          )}
+
+          {/* Base URL (lucy / custom) */}
+          {(localSettings.ai?.provider === 'custom' || localSettings.ai?.provider === 'lucy') && (
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
+                <Link className="w-3.5 h-3.5 text-indigo-600" />
+                <span>URL da API</span>
+              </label>
+              <input
+                type="text"
+                value={localSettings.ai?.baseUrl || ''}
+                onChange={(e) => setLocalSettings(prev => ({
+                  ...prev,
+                  ai: { ...(prev.ai || { provider: 'groq', apiKey: '', model: '', baseUrl: '' }), baseUrl: e.target.value },
+                }))}
+                placeholder={localSettings.ai?.provider === 'lucy' ? 'http://localhost:8080' : 'https://api.seuprovedor.com/v1'}
+                className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 font-mono text-[11px] focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+              />
+              <p className="text-[10px] text-slate-400 mt-1">
+                {localSettings.ai?.provider === 'lucy'
+                  ? 'URL da sua Lucy (padrão: http://localhost:8080).'
+                  : 'Endpoint compatível com a API da OpenAI (termina em /v1).'}
+              </p>
+            </div>
+          )}
+
+          {/* Model Selection - Groq (radio cards) */}
+          {localSettings.ai?.provider === 'groq' && (
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-purple-600" />
+                <span>Modelo de IA</span>
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {GROQ_MODELS.map((model) => (
+                  <label
+                    key={model.id}
+                    className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-all ${
+                      localSettings.ai?.model === model.id
+                        ? 'border-indigo-400 bg-indigo-50 ring-1 ring-indigo-200'
+                        : 'border-slate-200 hover:border-slate-300 bg-white'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="ai-model"
+                      value={model.id}
+                      checked={localSettings.ai?.model === model.id}
+                      onChange={(e) => setLocalSettings(prev => ({
+                        ...prev,
+                        ai: { ...(prev.ai || { provider: 'groq', apiKey: '', model: '', baseUrl: '' }), model: e.target.value },
+                      }))}
+                      className="mt-0.5 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <div>
+                      <div className="text-[11px] font-bold text-slate-800">{model.name}</div>
+                      <div className="text-[10px] text-slate-500">{model.description}</div>
+                    </div>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Model Selection - other providers */}
+          {localSettings.ai?.provider !== 'groq' && localSettings.ai?.provider !== 'lucy' && (
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-purple-600" />
+                <span>Modelo de IA</span>
+              </label>
+              {(PROVIDER_MODELS[localSettings.ai?.provider || '']?.length || 0) > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {PROVIDER_MODELS[localSettings.ai?.provider || ''].map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setLocalSettings(prev => ({
+                        ...prev,
+                        ai: { ...(prev.ai || { provider: 'gemini', apiKey: '', model: '', baseUrl: '' }), model: m },
+                      }))}
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-mono font-bold cursor-pointer transition-colors ${
+                        localSettings.ai?.model === m
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <input
+                  type="text"
+                  value={localSettings.ai?.model || ''}
+                  onChange={(e) => setLocalSettings(prev => ({
+                    ...prev,
+                    ai: { ...(prev.ai || { provider: 'custom', apiKey: '', model: '', baseUrl: '' }), model: e.target.value },
+                  }))}
+                  placeholder="nome-do-modelo"
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 font-mono text-[11px]"
+                />
+              )}
+            </div>
+          )}
 
           {/* Test Connection */}
           <div className="flex items-center gap-3 pt-2">

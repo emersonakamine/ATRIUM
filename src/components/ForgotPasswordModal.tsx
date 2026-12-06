@@ -1,62 +1,67 @@
 import React from 'react';
-import { UserProfile } from '../types';
-import { 
-  KeyRound, 
-  Mail, 
-  ArrowRight, 
-  X, 
-  CheckCircle2, 
-  AlertCircle, 
-  Copy, 
-  ExternalLink,
-  ShieldCheck
+import { supabase } from '../services/supabase';
+import {
+  KeyRound,
+  Mail,
+  ArrowRight,
+  X,
+  CheckCircle2,
+  AlertCircle,
 } from 'lucide-react';
 
 interface ForgotPasswordModalProps {
   isOpen: boolean;
   onClose: () => void;
-  users: UserProfile[];
-  onTriggerResetLink: (email: string) => { success: boolean; user?: UserProfile; token?: string; error?: string };
-  onOpenSetPasswordWithToken: (tokenOrEmail: string) => void;
+  onOpenSetPasswordWithToken: () => void;
 }
 
 export const ForgotPasswordModal: React.FC<ForgotPasswordModalProps> = ({
   isOpen,
   onClose,
-  users,
-  onTriggerResetLink,
   onOpenSetPasswordWithToken,
 }) => {
   const [email, setEmail] = React.useState('');
-  const [resetResult, setResetResult] = React.useState<{
-    success: boolean;
-    user?: UserProfile;
-    token?: string;
-    error?: string;
-  } | null>(null);
-  const [copied, setCopied] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const [sent, setSent] = React.useState(false);
+  const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!isOpen) {
+      setSent(false);
+      setErrorMsg(null);
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setResetResult(null);
+    if (busy) return;
+    setErrorMsg(null);
+    setBusy(true);
 
-    const result = onTriggerResetLink(email.trim());
-    setResetResult(result);
-  };
+    try {
+      const cleanEmail = email.trim().toLowerCase();
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: window.location.origin,
+      });
 
-  const copyResetLink = (token: string) => {
-    const fullLink = `${window.location.origin}/#reset-password?token=${token}`;
-    navigator.clipboard.writeText(fullLink);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+      if (error) {
+        setErrorMsg(
+          'Não foi possível enviar o e-mail automático. Solicite um link de redefinição diretamente ao Administrador na aba Equipe & Permissões.'
+        );
+        return;
+      }
+
+      setSent(true);
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
     <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
       <div className="bg-slate-900 text-slate-100 rounded-2xl max-w-md w-full p-6 sm:p-7 shadow-2xl border border-slate-700 animate-in fade-in zoom-in-95 duration-150 relative">
-        {/* Close Button */}
         <button
           onClick={onClose}
           className="absolute top-4 right-4 text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
@@ -64,87 +69,57 @@ export const ForgotPasswordModal: React.FC<ForgotPasswordModalProps> = ({
           <X className="w-5 h-5" />
         </button>
 
-        {/* Header */}
         <div className="space-y-1 mb-5">
           <h2 className="text-xl font-bold text-white tracking-tight flex items-center gap-2">
             <KeyRound className="w-5 h-5 text-blue-400" />
             <span>Recuperar Senha de Acesso</span>
           </h2>
           <p className="text-xs text-slate-400 leading-relaxed">
-            Informe o e-mail cadastrado pelo Administrador para receber o link seguro de redefinição de senha.
+            Informe seu e-mail cadastrado para receber instruções de recuperação ou utilize o token gerado pelo Administrador.
           </p>
         </div>
 
-        {/* Success View */}
-        {resetResult && resetResult.success && resetResult.user && (
+        {sent ? (
           <div className="space-y-4 animate-in fade-in duration-200">
             <div className="p-4 bg-emerald-500/15 border border-emerald-500/30 rounded-xl text-xs text-emerald-200 space-y-2">
               <div className="flex items-center gap-2 font-bold text-emerald-300">
                 <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                <span>Link de Redefinição Gerado com Sucesso!</span>
+                <span>Solicitação Registrada</span>
               </div>
-              <p className="text-slate-300">
-                Um e-mail foi simulado para <strong>{resetResult.user.email}</strong> com instruções e link seguro para cadastrar uma nova senha.
+              <p className="text-slate-300 leading-relaxed">
+                Se o e-mail <strong>{email.trim().toLowerCase()}</strong> estiver cadastrado e o envio por e-mail estiver ativo no servidor, você receberá um link na caixa de entrada. Caso não chegue em alguns minutos, solicite ao Administrador um link direto em <strong>Equipe & Permissões</strong>.
               </p>
             </div>
 
-            {/* Email Preview Box */}
-            <div className="bg-slate-800/90 rounded-xl p-3.5 border border-slate-700 space-y-2">
-              <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center justify-between">
-                <span>E-mail Disparado para {resetResult.user.name}</span>
-                <span className="text-[10px] bg-blue-500/20 text-blue-300 px-1.5 py-0.5 rounded">Simulação Ativa</span>
-              </div>
-              <p className="text-xs text-slate-300 italic">
-                "Olá {resetResult.user.name}, recebemos sua solicitação para redefinir a senha do BP Eventos. Clique no botão abaixo para criar sua nova senha com segurança."
-              </p>
-              
-              <div className="pt-2 flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => resetResult.token && copyResetLink(resetResult.token)}
-                  className="flex-1 py-2 px-3 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>{copied ? 'Link Copiado!' : 'Copiar Link de Reset'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenSetPasswordWithToken(resetResult.token || resetResult.user?.email || '');
-                  }}
-                  className="flex-1 py-2 px-3 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-sm"
-                >
-                  <span>Abrir & Redefinir</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-
-            <div className="text-center pt-2">
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenSetPasswordWithToken();
+                }}
+                className="flex-1 py-2.5 px-3 bg-slate-800 hover:bg-slate-700 text-blue-300 rounded-xl text-xs font-semibold cursor-pointer"
+              >
+                Já tenho um link / token
+              </button>
               <button
                 type="button"
                 onClick={onClose}
-                className="text-xs text-slate-400 hover:text-slate-200 underline cursor-pointer"
+                className="py-2.5 px-4 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold cursor-pointer"
               >
-                Voltar à tela de login
+                Voltar ao Login
               </button>
             </div>
           </div>
-        )}
-
-        {/* Error View */}
-        {resetResult && !resetResult.success && (
-          <div className="mb-4 p-3 bg-red-500/15 border border-red-500/30 rounded-xl text-red-300 text-xs flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
-            <span>{resetResult.error || 'E-mail não encontrado no sistema.'}</span>
-          </div>
-        )}
-
-        {/* Form View */}
-        {(!resetResult || !resetResult.success) && (
+        ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
+            {errorMsg && (
+              <div className="p-3 bg-red-500/15 border border-red-500/30 rounded-xl text-red-300 text-xs flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-slate-300">
                 Seu E-mail Cadastrado
@@ -164,10 +139,22 @@ export const ForgotPasswordModal: React.FC<ForgotPasswordModalProps> = ({
               </div>
             </div>
 
-            {/* Hint about admin */}
-            <div className="p-3 bg-slate-800/70 rounded-xl border border-slate-700/50 text-[11px] text-slate-400 space-y-1">
-              <div className="font-semibold text-slate-300">Dica de Acesso:</div>
-              <p>O Administrador geral também pode enviar ou resetar sua senha a qualquer momento através da aba de <strong>Equipe & Permissões</strong>.</p>
+            <div className="p-3 bg-slate-800/70 rounded-xl border border-slate-700/50 text-[11px] text-slate-400 space-y-1.5">
+              <div className="font-semibold text-slate-300">Já recebeu um link ou token do Administrador?</div>
+              <p>
+                Você pode{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenSetPasswordWithToken();
+                  }}
+                  className="text-blue-400 hover:text-blue-300 font-semibold underline cursor-pointer"
+                >
+                  informar seu token de redefinição aqui
+                </button>{' '}
+                para criar uma nova senha imediatamente.
+              </p>
             </div>
 
             <div className="pt-2 flex items-center justify-end gap-2.5">
@@ -180,10 +167,11 @@ export const ForgotPasswordModal: React.FC<ForgotPasswordModalProps> = ({
               </button>
               <button
                 type="submit"
-                className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-blue-600/30 flex items-center gap-1.5 cursor-pointer"
+                disabled={busy}
+                className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-blue-600/30 flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                 id="btn-send-reset-email"
               >
-                <span>Enviar Link de Redefinição</span>
+                <span>{busy ? 'Enviando...' : 'Enviar E-mail de Recuperação'}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>

@@ -34,10 +34,23 @@ export const PortariaScannerView: React.FC<PortariaScannerViewProps> = ({
   currentUser,
   onPerformCheckIn,
 }) => {
+  const defaultGates = ['Portaria Principal A', 'Portaria VIP Lateral', 'Entrada Staff & Backstage', 'Totem Autoatendimento'];
+  const initialGate =
+    currentUser?.assignedGate &&
+    currentUser.assignedGate !== 'Todas as Portarias' &&
+    currentUser.assignedGate !== 'Coordenação Geral' &&
+    currentUser.assignedGate !== 'ADM Geral'
+      ? currentUser.assignedGate
+      : 'Portaria Principal A';
+  const gateOptions = React.useMemo(
+    () => (defaultGates.includes(initialGate) ? defaultGates : [initialGate, ...defaultGates]),
+    [initialGate]
+  );
+
   const [cameraActive, setCameraActive] = React.useState(false);
   const [cameraFacing, setCameraFacing] = React.useState<'environment' | 'user'>('environment');
   const [cameraError, setCameraError] = React.useState<string | null>(null);
-  const [selectedGate, setSelectedGate] = React.useState('Portaria Principal A');
+  const [selectedGate, setSelectedGate] = React.useState(initialGate);
   const [manualQuery, setManualQuery] = React.useState('');
   const [lastResult, setLastResult] = React.useState<CheckInScanResult | null>(null);
   const [scanHistory, setScanHistory] = React.useState<CheckInScanResult[]>([]);
@@ -296,7 +309,7 @@ export const PortariaScannerView: React.FC<PortariaScannerViewProps> = ({
                 </span>
               </h2>
               <p className="text-[10px] sm:text-xs text-slate-400 truncate">
-                {currentUser.name}
+                {currentUser.name} • {event.title}
               </p>
             </div>
           </div>
@@ -327,10 +340,11 @@ export const PortariaScannerView: React.FC<PortariaScannerViewProps> = ({
               onChange={(e) => setSelectedGate(e.target.value)}
               className="bg-slate-800 border border-slate-700 text-white text-[10px] sm:text-xs font-semibold rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 cursor-pointer max-w-[140px] sm:max-w-none"
             >
-              <option value="Portaria Principal A">Principal A</option>
-              <option value="Portaria VIP Lateral">VIP Lateral</option>
-              <option value="Entrada Staff & Backstage">Staff</option>
-              <option value="Totem Autoatendimento">Totem</option>
+              {gateOptions.map((g) => (
+                <option key={g} value={g}>
+                  {g}
+                </option>
+              ))}
             </select>
           </div>
         </div>

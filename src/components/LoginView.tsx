@@ -1,33 +1,25 @@
 import React from 'react';
 import { UserProfile } from '../types';
-import { supabase, getDocByField } from '../services/supabase';
-import { 
-  ShieldCheck, 
-  Lock, 
-  Mail, 
-  Eye, 
-  EyeOff, 
-  ArrowRight, 
-  Sparkles, 
-  KeyRound, 
-  CheckCircle2, 
+import { supabase, getUserByEmail } from '../services/supabase';
+import { apiFetch } from '../services/api';
+import {
+  ShieldCheck,
+  Lock,
+  Mail,
+  Eye,
+  EyeOff,
+  ArrowRight,
+  KeyRound,
   AlertCircle,
-  HelpCircle,
-  QrCode,
-  Layers,
-  ChevronRight,
-  UserCheck
 } from 'lucide-react';
 
 interface LoginViewProps {
-  users: UserProfile[];
   onLogin: (user: UserProfile) => void;
-  onOpenSetPassword: (tokenOrEmail: string, isFirstAccess: boolean) => void;
+  onOpenSetPassword: (token?: string, isFirstAccess?: boolean) => void;
   onOpenForgotPassword: () => void;
 }
 
 export const LoginView: React.FC<LoginViewProps> = ({
-  users,
   onLogin,
   onOpenSetPassword,
   onOpenForgotPassword,
@@ -37,45 +29,76 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [showPassword, setShowPassword] = React.useState(false);
   const [submitting, setSubmitting] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
-  const [pendingUserNotice, setPendingUserNotice] = React.useState<UserProfile | null>(null);
+  const [pendingNoticeEmail, setPendingNoticeEmail] = React.useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
     setErrorMsg(null);
-    setPendingUserNotice(null);
+    setPendingNoticeEmail(null);
     setSubmitting(true);
 
     try {
       const cleanEmail = email.trim().toLowerCase();
 
-      // Checagens de perfil antes do Auth (mensagens amigáveis, como antes)
-      const profile = await getDocByField<UserProfile>('users', 'email', cleanEmail);
-      if (!profile) {
-        setErrorMsg('Nenhum usuário cadastrado com este e-mail. Solicite o cadastro ao Administrador do evento.');
-        return;
-      }
-      if (profile.status === 'blocked') {
-        setErrorMsg('Este usuário está bloqueado temporariamente. Entre em contato com a administração.');
-        return;
-      }
-      if (profile.status === 'pending_password') {
-        setPendingUserNotice(profile);
-        return;
-      }
-
       const { error } = await supabase.auth.signInWithPassword({
         email: cleanEmail,
         password,
       });
+
       if (error) {
-        if (error.message.toLowerCase().includes('invalid login credentials')) {
+        const msg = error.message.toLowerCase();
+        if (msg.includes('invalid login credentials')) {
+          try {
+            const checkRes = await apiFetch('/api/auth/login-check', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ email: cleanEmail }),
+            });
+            const checkData = await checkRes.json().catch(() => ({} as any));
+            if (checkData?.status === 'not_found') {
+              setErrorMsg('Nenhum usuário cadastrado com este e-mail. Solicite o cadastro ao Administrador do evento.');
+              return;
+            }
+            if (checkData?.status === 'blocked') {
+              setErrorMsg('Este usuário está bloqueado temporariamente. Entre em contato com a administração.');
+              return;
+            }
+            if (checkData?.status === 'pending_password') {
+              setPendingNoticeEmail(cleanEmail);
+              return;
+            }
+          } catch {
+            // Se o backend estiver indisponível, mantém mensagem padrão de credenciais
+          }
           setErrorMsg('Senha incorreta. Verifique se digitou corretamente ou use o recurso de redefinição de senha.');
-        } else if (error.message.toLowerCase().includes('email not confirmed')) {
+        } else if (msg.includes('email not confirmed')) {
           setErrorMsg('E-mail ainda não confirmado. Contate o administrador.');
         } else {
           setErrorMsg(error.message);
         }
+        return;
+      }
+
+      const { user: profile, error: profileErr } = await getUserByEmail(cleanEmail);
+      if (profileErr) {
+        await supabase.auth.signOut();
+        setErrorMsg('Não foi possível carregar seu perfil de acesso. Tente novamente em instantes.');
+        return;
+      }
+      if (!profile) {
+        await supabase.auth.signOut();
+        setErrorMsg('Nenhum usuário cadastrado com este e-mail na equipe. Contate o administrador.');
+        return;
+      }
+      if (profile.status === 'blocked') {
+        await supabase.auth.signOut();
+        setErrorMsg('Este usuário está bloqueado temporariamente. Entre em contato com a administração.');
+        return;
+      }
+      if (profile.status === 'pending_password') {
+        await supabase.auth.signOut();
+        setPendingNoticeEmail(cleanEmail);
         return;
       }
 
@@ -126,21 +149,23 @@ export const LoginView: React.FC<LoginViewProps> = ({
           )}
 
           {/* Pending password notification */}
-          {pendingUserNotice && (
+          {pendingNoticeEmail && (
             <div className="p-4 bg-amber-500/15 border border-amber-500/30 rounded-xl text-amber-200 text-xs space-y-2.5">
               <div className="flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                 <div>
-                  <strong className="block text-amber-100 font-bold">Primeiro Acesso Detectado!</strong>
-                  <span>O usuário <strong>{pendingUserNotice.name}</strong> foi cadastrado pelo administrador, mas ainda não definiu sua senha pessoal.</span>
+                  <strong className="block text-amber-100 font-bold">Primeiro Acesso Pendente</strong>
+                  <span>
+                    O e-mail <strong>{pendingNoticeEmail}</strong> ainda não teve a senha definida. Acesse pelo link de convite enviado pelo administrador ou informe seu token de convite.
+                  </span>
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => onOpenSetPassword(pendingUserNotice.inviteToken || pendingUserNotice.email, true)}
+                onClick={() => onOpenSetPassword('', true)}
                 className="w-full py-2 bg-amber-600 hover:bg-amber-500 text-slate-950 font-bold rounded-lg text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
               >
-                <span>Criar Minha Senha Agora</span>
+                <span>Informar Token de 1º Acesso</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -225,7 +250,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
           {/* First access invitation link option */}
           <div className="pt-4 border-t border-slate-700/60 text-center">
             <p className="text-xs text-slate-400">
-              Recebeu um convite por e-mail?{' '}
+              Recebeu um link ou token de convite?{' '}
               <button
                 type="button"
                 onClick={() => onOpenSetPassword('', true)}

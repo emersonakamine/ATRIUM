@@ -1,0 +1,154 @@
+import { GoogleGenAI } from '@google/genai';
+
+export type AiProvider = 'groq' | 'openai' | 'gemini' | 'lucy' | 'custom';
+
+export interface AiProviderConfig {
+  provider: AiProvider;
+  apiKey?: string;
+  model?: string;
+  baseUrl?: string;
+}
+
+export interface AiChatMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+const OPENAI_COMPAT_BASE: Record<string, string> = {
+  groq: 'https://api.groq.com/openai/v1',
+  openai: 'https://api.openai.com/v1',
+};
+
+const DEFAULT_MODEL: Record<string, string> = {
+  groq: 'openai/gpt-oss-120b',
+  openai: 'gpt-4o-mini',
+  gemini: 'gemini-2.5-flash',
+  custom: '',
+  lucy: '',
+};
+
+function buildLucyMessage(messages: AiChatMessage[]): string {
+  const system = messages
+    .filter((m) => m.role === 'system')
+    .map((m) => m.content)
+    .join('\n\n');
+  const conversation = messages
+    .filter((m) => m.role !== 'system')
+    .map((m) => `${m.role === 'user' ? 'Convidado' : 'Concierge'}: ${m.content}`)
+    .join('\n');
+  return system ? `${system}\n\n${conversation}` : conversation;
+}
+
+async function chatOpenAiCompatible(
+  config: AiProviderConfig,
+  messages: AiChatMessage[],
+  temperature: number,
+  maxTokens: number
+): Promise<string> {
+  const base = (config.baseUrl || OPENAI_COMPAT_BASE[config.provider] || '').replace(/\/+$/, '');
+  if (!base) throw new Error('BaseUrl não configurada para o provedor custom.');
+  if (!config.apiKey && config.provider !== 'custom') {
+    throw new Error('API Key não configurada.');
+  }
+
+  const res = await fetch(`${base}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {}),
+    },
+    body: JSON.stringify({
+      model: config.model || DEFAULT_MODEL[config.provider],
+      messages,
+      temperature,
+      max_tokens: maxTokens,
+    }),
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({} as any));
+    throw new Error(err?.error?.message || `Erro ${res.status} na API de IA`);
+  }
+
+  const data = await res.json();
+  const reply = data.choices?.[0]?.message?.content;
+  if (!reply) throw new Error('Resposta vazia da API de IA');
+  return reply;
+}
+
+async function chatGemini(
+  config: AiProviderConfig,
+  messages: AiChatMessage[],
+  temperature: number,
+  maxTokens: number
+): Promise<string> {
+  const apiKey = config.apiKey || process.env.GEMINI_API_KEY || '';
+  if (!apiKey) throw new Error('API Key do Gemini não configurada.');
+
+  const ai = new GoogleGenAI({ apiKey });
+  const systemText = messages
+    .filter((m) => m.role === 'system')
+    .map((m) => m.content)
+    .join('\n\n');
+
+  const response = await ai.models.generateContent({
+    model: config.model || DEFAULT_MODEL.gemini,
+    contents: messages
+      .filter((m) => m.role !== 'system')
+      .map((m) => ({
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: m.content }],
+      })),
+    config: {
+      ...(systemText ? { systemInstruction: systemText } : {}),
+      temperature,
+      maxOutputTokens: maxTokens,
+    },
+  });
+
+  const reply = response.text;
+  if (!reply) throw new Error('Resposta vazia do Gemini');
+  return reply;
+}
+
+async function chatLucy(
+  config: AiProviderConfig,
+  messages: AiChatMessage[]
+): Promise<string> {
+  const base = (config.baseUrl || 'http://localhost:8080').replace(/\/+$/, '');
+  const res = await fetch(`${base}/api/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: buildLucyMessage(messages) }),
+  });
+
+  if (!res.ok) throw new Error(`Lucy API retornou ${res.status}`);
+
+  const data = await res.json();
+  const reply = data.response || data.reply;
+  if (!reply) throw new Error('Resposta vazia da Lucy');
+  return reply;
+}
+
+export async function chatWithProvider(
+  config: AiProviderConfig,
+  messages: AiChatMessage[],
+  opts: { temperature?: number; maxTokens?: number } = {}
+): Promise<string> {
+  const temperature = opts.temperature ?? 0.7;
+  const maxTokens = opts.maxTokens ?? 1024;
+  const provider = config.provider || 'groq';
+
+  switch (provider) {
+    case 'gemini':
+      return chatGemini(config, messages, temperature, maxTokens);
+    case 'lucy':
+      return chatLucy(config, messages);
+    case 'groq':
+    case 'openai':
+    case 'custom':
+      return chatOpenAiCompatible(config, messages, temperature, maxTokens);
+    default:
+      throw new Error(`Provedor de IA desconhecido: ${provider}`);
+  }
+}

@@ -1,5 +1,6 @@
 import React from 'react';
 import { EventData, UserProfile, UserRole } from '../types';
+import { canManageEvents } from '../utils/accessControl';
 import { 
   Calendar, 
   Clock, 
@@ -23,8 +24,6 @@ interface HeaderProps {
   onOpenCreateEventModal: () => void;
   onNavigateToEventsHub: () => void;
   currentUser: UserProfile;
-  allUsers: UserProfile[];
-  onSelectUser: (user: UserProfile) => void;
   onOpenSpecModal: () => void;
   onOpenPublicInvite: () => void;
   onOpenQuickScanner: () => void;
@@ -39,8 +38,6 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenCreateEventModal,
   onNavigateToEventsHub,
   currentUser,
-  allUsers,
-  onSelectUser,
   onOpenSpecModal,
   onOpenPublicInvite,
   onOpenQuickScanner,
@@ -49,6 +46,7 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const [showEventDropdown, setShowEventDropdown] = React.useState(false);
   const [showUserDropdown, setShowUserDropdown] = React.useState(false);
+  const allowManageEvents = canManageEvents(currentUser.role);
 
   const getRoleBadge = (role: UserRole) => {
     switch (role) {
@@ -133,38 +131,42 @@ export const Header: React.FC<HeaderProps> = ({
                   ))}
                 </div>
 
-                <div className="p-2 border-t border-slate-100 space-y-1 bg-slate-50">
-                  <button
-                    onClick={() => {
-                      setShowEventDropdown(false);
-                      onOpenCreateEventModal();
-                    }}
-                    className="w-full flex items-center justify-center gap-1.5 px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer shadow-xs"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>+ Criar Novo Evento</span>
-                  </button>
-                  <button
-                    onClick={() => {
-                      setShowEventDropdown(false);
-                      onNavigateToEventsHub();
-                    }}
-                    className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 text-slate-700 hover:bg-slate-200/60 rounded-lg text-xs font-medium transition-colors cursor-pointer"
-                  >
-                    <span>Ver Hub de Todos os Eventos</span>
-                  </button>
-                </div>
+                {allowManageEvents && (
+                  <div className="p-2 border-t border-slate-100 space-y-1 bg-slate-50">
+                    <button
+                      onClick={() => {
+                        setShowEventDropdown(false);
+                        onOpenCreateEventModal();
+                      }}
+                      className="w-full flex items-center justify-center gap-1.5 px-3 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer shadow-xs"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>+ Criar Novo Evento</span>
+                    </button>
+                    <button
+                      onClick={() => {
+                        setShowEventDropdown(false);
+                        onNavigateToEventsHub();
+                      }}
+                      className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 text-slate-700 hover:bg-slate-200/60 rounded-lg text-xs font-medium transition-colors cursor-pointer"
+                    >
+                      <span>Ver Hub de Todos os Eventos</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
 
-          <button 
-            onClick={onOpenPublicInvite}
-            title="Abrir página pública do convite deste evento" 
-            className="text-slate-400 hover:text-blue-600 transition-colors p-1.5 hover:bg-slate-100 rounded-lg cursor-pointer"
-          >
-            <ExternalLink className="w-4 h-4" />
-          </button>
+          {allowManageEvents && (
+            <button 
+              onClick={onOpenPublicInvite}
+              title="Abrir página pública do convite deste evento" 
+              className="text-slate-400 hover:text-blue-600 transition-colors p-1.5 hover:bg-slate-100 rounded-lg cursor-pointer"
+            >
+              <ExternalLink className="w-4 h-4" />
+            </button>
+          )}
 
           <div className="hidden lg:flex items-center gap-2 text-xs text-slate-500 border-l border-slate-200 pl-3">
             <span className="flex items-center gap-1">
@@ -197,15 +199,17 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
 
           {/* Technical Spec Viewer Button */}
-          <button
-            onClick={onOpenSpecModal}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-medium border border-slate-200 transition-colors cursor-pointer"
-            id="btn-open-spec"
-            title="Ver Especificação Completa do Sistema (10 Partes)"
-          >
-            <FileText className="w-3.5 h-3.5 text-blue-600" />
-            <span className="hidden sm:inline">Especificação</span>
-          </button>
+          {allowManageEvents && (
+            <button
+              onClick={onOpenSpecModal}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-medium border border-slate-200 transition-colors cursor-pointer"
+              id="btn-open-spec"
+              title="Ver Especificação Completa do Sistema (10 Partes)"
+            >
+              <FileText className="w-3.5 h-3.5 text-blue-600" />
+              <span className="hidden sm:inline">Especificação</span>
+            </button>
+          )}
 
           {/* User Role Switcher Dropdown */}
           <div className="relative">
@@ -246,7 +250,7 @@ export const Header: React.FC<HeaderProps> = ({
                 </div>
 
                 {/* Account Actions */}
-                <div className="p-1 border-b border-slate-100 space-y-0.5">
+                <div className="p-1 space-y-0.5">
                   {onChangePassword && (
                     <button
                       onClick={() => {
@@ -273,39 +277,6 @@ export const Header: React.FC<HeaderProps> = ({
                       <span>Sair do Sistema (Logout)</span>
                     </button>
                   )}
-                </div>
-
-                <div className="px-3 pt-2 pb-1">
-                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Alternar Usuário Rápido</p>
-                </div>
-                
-                <div className="max-h-48 overflow-y-auto">
-                  {allUsers.map((user) => (
-                    <button
-                      key={user.id}
-                      onClick={() => {
-                        onSelectUser(user);
-                        setShowUserDropdown(false);
-                      }}
-                      className={`w-full px-3 py-1.5 text-left flex items-center gap-2.5 hover:bg-slate-50 transition-colors cursor-pointer ${
-                        currentUser.id === user.id ? 'bg-blue-50/70' : ''
-                      }`}
-                    >
-                      <div className="w-6 h-6 rounded-full overflow-hidden bg-slate-800 text-white flex items-center justify-center text-[10px] font-bold shrink-0">
-                        {user.avatarUrl ? (
-                          <img src={user.avatarUrl} alt={user.name} className="w-full h-full object-cover" />
-                        ) : (
-                          user.name.charAt(0)
-                        )}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="text-xs font-medium text-slate-800 flex items-center justify-between">
-                          <span className="truncate">{user.name}</span>
-                          {getRoleBadge(user.role)}
-                        </div>
-                      </div>
-                    </button>
-                  ))}
                 </div>
               </div>
             )}

@@ -167,9 +167,19 @@ export interface ChannelConfig {
   };
 }
 
+export type AiProvider = 'groq' | 'openai' | 'gemini' | 'lucy' | 'custom';
+
+export interface AiProviderConfig {
+  provider: AiProvider;
+  apiKey: string;
+  model: string;
+  baseUrl: string;
+}
+
 export interface AppSettings {
   groqApiKey: string;
   groqModel: string;
+  ai: AiProviderConfig;
   channelConfig: ChannelConfig;
 }
 
