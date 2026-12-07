@@ -9,7 +9,7 @@ export interface AiChatMessage {
 export async function aiChat(
   config: AiProviderConfig,
   messages: AiChatMessage[],
-  opts: { temperature?: number; maxTokens?: number } = {}
+  opts: { temperature?: number; maxTokens?: number; timeoutMs?: number } = {}
 ): Promise<string> {
   const res = await apiFetch('/api/ai/chat', {
     method: 'POST',
@@ -23,6 +23,7 @@ export async function aiChat(
       temperature: opts.temperature,
       maxTokens: opts.maxTokens,
     }),
+    signal: opts.timeoutMs ? AbortSignal.timeout(opts.timeoutMs) : undefined,
   });
 
   const data = await res.json().catch(() => ({}));

@@ -63,6 +63,32 @@ import {
 } from './utils/accessControl';
 import { useSupabaseSync } from './hooks/useSupabaseSync';
 import { useLocalStorageSync } from './hooks/useLocalStorageSync';
+import { LUCY_DEFAULT_URL } from './utils/aiProviderFields';
+
+const VALID_AI_PROVIDERS = ['lucy', 'groq', 'openai', 'gemini', 'custom'];
+
+function migrateAiSettings(parsed: any) {
+  // Formato novo válido → preserva
+  if (parsed?.ai && VALID_AI_PROVIDERS.includes(parsed.ai.provider)) {
+    return {
+      provider: parsed.ai.provider,
+      apiKey: typeof parsed.ai.apiKey === 'string' ? parsed.ai.apiKey : '',
+      model: typeof parsed.ai.model === 'string' ? parsed.ai.model : '',
+      baseUrl: typeof parsed.ai.baseUrl === 'string' ? parsed.ai.baseUrl : '',
+    };
+  }
+  // Legado groqApiKey/groqModel → migra para ai.*
+  if (parsed?.groqApiKey || parsed?.groqModel) {
+    return {
+      provider: 'groq' as const,
+      apiKey: parsed.groqApiKey || '',
+      model: parsed.groqModel || 'openai/gpt-oss-120b',
+      baseUrl: '',
+    };
+  }
+  // Corrompido/ausente → defaults (Lucy Hub)
+  return { provider: 'lucy' as const, apiKey: '', model: '', baseUrl: LUCY_DEFAULT_URL };
+}
 
 export default function App() {
   // 1. Events State (Multi-event support)
@@ -119,14 +145,12 @@ export default function App() {
   });
 
   const [appSettings, setAppSettings] = React.useState<AppSettings>(() => {
-    const defaults = {
-      groqApiKey: '',
-      groqModel: 'openai/gpt-oss-120b',
+    const defaults: AppSettings = {
       ai: {
-        provider: 'groq' as const,
+        provider: 'lucy',
         apiKey: '',
-        model: 'openai/gpt-oss-120b',
-        baseUrl: '',
+        model: '',
+        baseUrl: LUCY_DEFAULT_URL,
       },
       channelConfig: {
         whatsapp: {
@@ -143,15 +167,12 @@ export default function App() {
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
+        // Remove legados do objeto salvo (migração para ai.*)
+        const { groqApiKey: _legacyKey, groqModel: _legacyModel, ...parsedRest } = parsed;
         return {
           ...defaults,
-          ...parsed,
-          ai: parsed.ai || {
-            provider: 'groq',
-            apiKey: parsed.groqApiKey || '',
-            model: parsed.groqModel || 'openai/gpt-oss-120b',
-            baseUrl: '',
-          },
+          ...parsedRest,
+          ai: migrateAiSettings(parsed),
           channelConfig: {
             ...defaults.channelConfig,
             ...parsed.channelConfig,

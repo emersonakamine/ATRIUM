@@ -47,6 +47,9 @@ async function chatOpenAiCompatible(
 ): Promise<string> {
   const base = (config.baseUrl || OPENAI_COMPAT_BASE[config.provider] || '').replace(/\/+$/, '');
   if (!base) throw new Error('BaseUrl não configurada para o provedor custom.');
+  if (!/^https?:\/\//i.test(base)) {
+    throw new Error('URL da API inválida — precisa começar com http:// ou https://.');
+  }
   if (!config.apiKey && config.provider !== 'custom') {
     throw new Error('API Key não configurada.');
   }
@@ -63,6 +66,7 @@ async function chatOpenAiCompatible(
       temperature,
       max_tokens: maxTokens,
     }),
+    signal: AbortSignal.timeout(60_000),
   });
 
   if (!res.ok) {
@@ -116,12 +120,27 @@ async function chatLucy(
   messages: AiChatMessage[]
 ): Promise<string> {
   const base = (config.baseUrl || 'http://localhost:8080').replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(base)) {
+    throw new Error('URL da Lucy inválida — precisa começar com http:// ou https://.');
+  }
+  const key = (config.apiKey || '').trim();
+  if (!key) {
+    throw new Error('Chave ausente — Configurações → IA (X-Client-API-Key)');
+  }
+
   const res = await fetch(`${base}/api/chat`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Client-API-Key': key,
+    },
     body: JSON.stringify({ message: buildLucyMessage(messages) }),
+    signal: AbortSignal.timeout(120_000),
   });
 
+  if (res.status === 401 || res.status === 403) {
+    throw new Error('Chave de API ausente ou inválida. Vá em Configurações → IA.');
+  }
   if (!res.ok) throw new Error(`Lucy API retornou ${res.status}`);
 
   const data = await res.json();
@@ -137,7 +156,7 @@ export async function chatWithProvider(
 ): Promise<string> {
   const temperature = opts.temperature ?? 0.7;
   const maxTokens = opts.maxTokens ?? 1024;
-  const provider = config.provider || 'groq';
+  const provider = config.provider || 'lucy';
 
   switch (provider) {
     case 'gemini':

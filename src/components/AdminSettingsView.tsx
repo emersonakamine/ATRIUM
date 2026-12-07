@@ -1,7 +1,8 @@
 import React from 'react';
-import { AppSettings, ChannelConfig, AiProvider } from '../types';
+import { AppSettings, ChannelConfig, AiProvider, AiProviderConfig } from '../types';
 import { apiFetch } from '../services/api';
 import { aiChat, aiProviderLabel } from '../services/aiChat';
+import { LUCY_DEFAULT_URL, HUB_KEY_STORAGE, isValidHttpUrl, resetProviderFields } from '../utils/aiProviderFields';
 import { 
   Settings, 
   Key, 
@@ -28,10 +29,10 @@ const GROQ_MODELS = [
 ];
 
 const AI_PROVIDERS: { id: AiProvider; name: string; description: string; keyUrl?: string; keyHint: string; needsKey: boolean }[] = [
+  { id: 'lucy', name: 'Lucy Hub (padrão)', description: 'Sua assistente Lucy. Usa a chave de cliente X-Client-API-Key.', keyHint: 'EVT-...', needsKey: true },
   { id: 'groq', name: 'Groq (Gratuito)', description: 'Rápida e gratuita. Ideal para começar.', keyUrl: 'https://console.groq.com', keyHint: 'gsk_...', needsKey: true },
-  { id: 'gemini', name: 'Google Gemini', description: 'Modelos Gemini do Google AI Studio.', keyUrl: 'https://aistudio.google.com/apikey', keyHint: 'AIza...', needsKey: true },
   { id: 'openai', name: 'OpenAI (ChatGPT)', description: 'Modelos GPT oficiais da OpenAI.', keyUrl: 'https://platform.openai.com/api-keys', keyHint: 'sk-...', needsKey: true },
-  { id: 'lucy', name: 'Lucy (Servidor Local)', description: 'Sua assistente Lucy rodando no seu computador. Sem API key.', keyHint: '', needsKey: false },
+  { id: 'gemini', name: 'Google Gemini', description: 'Modelos Gemini do Google AI Studio.', keyUrl: 'https://aistudio.google.com/apikey', keyHint: 'AIza...', needsKey: true },
   { id: 'custom', name: 'API Personalizada (OpenAI-compatível)', description: 'Qualquer endpoint compatível: OpenRouter, Ollama, LM Studio, etc.', keyHint: 'sk-... (se exigir)', needsKey: false },
 ];
 
@@ -49,6 +50,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
   const [localSettings, setLocalSettings] = React.useState<AppSettings>(settings);
   const [showApiKey, setShowApiKey] = React.useState(false);
   const [saveSuccess, setSaveSuccess] = React.useState(false);
+  const [saveError, setSaveError] = React.useState('');
   const [testStatus, setTestStatus] = React.useState<'idle' | 'testing' | 'success' | 'error'>('idle');
   const [testMessage, setTestMessage] = React.useState('');
   const [baileysTestStatus, setBaileysTestStatus] = React.useState<'idle' | 'testing' | 'success' | 'error'>('idle');
@@ -71,13 +73,25 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
   }, [settings]);
 
   const handleSave = () => {
-    const toSave: AppSettings = {
-      ...localSettings,
-      ai: localSettings.ai || { provider: 'groq', apiKey: '', model: 'openai/gpt-oss-120b', baseUrl: '' },
-      groqApiKey: localSettings.ai?.apiKey || '',
-      groqModel: localSettings.ai?.model || 'openai/gpt-oss-120b',
-    };
+    const ai = localSettings.ai || { provider: 'lucy' as AiProvider, apiKey: '', model: '', baseUrl: LUCY_DEFAULT_URL };
+    const baseUrl = (ai.baseUrl || '').trim();
+    if (ai.provider === 'custom' && !baseUrl) {
+      setSaveError('Base URL é obrigatória na provedora "Outra".');
+      return;
+    }
+    if (baseUrl && !isValidHttpUrl(baseUrl)) {
+      setSaveError('URL precisa começar com http:// ou https://');
+      return;
+    }
+    // Remove legados groqApiKey/groqModel do objeto salvo (migração no load do App)
+    const { groqApiKey: _legacyKey, groqModel: _legacyModel, ...rest } = localSettings;
+    const toSave: AppSettings = { ...rest, ai: { ...ai, baseUrl } };
     onUpdateSettings(toSave);
+    // Espelho SESMT (sesmt_client_ai_api_key): chave do campo no localStorage
+    try {
+      localStorage.setItem(HUB_KEY_STORAGE, (ai.apiKey || '').trim());
+    } catch { /* storage indisponível */ }
+    setSaveError('');
     setSaveSuccess(true);
     setTimeout(() => setSaveSuccess(false), 3000);
   };
@@ -96,28 +110,56 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
   };
 
   const handleTestConnection = async () => {
-    const ai = localSettings.ai;
-    const hasKey = ai.provider === 'lucy' || (ai.provider === 'custom' ? !!ai.baseUrl : !!ai.apiKey.trim());
-    if (!hasKey) {
-      setTestStatus('error');
-      setTestMessage(
-        ai.provider === 'custom'
-          ? 'Informe a Base URL da API personalizada primeiro.'
-          : 'Insira uma API Key válida primeiro.'
-      );
-      return;
+    const ai = localSettings.ai || { provider: 'lucy' as AiProvider, apiKey: '', model: '', baseUrl: LUCY_DEFAULT_URL };
+    const provider = ai.provider || 'lucy';
+    const key = (ai.apiKey || '').trim();
+    const baseUrl = (ai.baseUrl || '').trim();
+
+    if (provider === 'lucy') {
+      if (!key) {
+        setTestStatus('error');
+        setTestMessage('Chave de API ausente ou inválida. Vá em Configurações → IA.');
+        return;
+      }
+      if (baseUrl && !isValidHttpUrl(baseUrl)) {
+        setTestStatus('error');
+        setTestMessage('URL precisa começar com http:// ou https://');
+        return;
+      }
+    } else {
+      if (provider !== 'custom' && !key) {
+        setTestStatus('error');
+        setTestMessage('Chave de API ausente ou inválida. Vá em Configurações → IA.');
+        return;
+      }
+      if (provider === 'custom' && !baseUrl) {
+        setTestStatus('error');
+        setTestMessage('Base URL é obrigatória na provedora "Outra".');
+        return;
+      }
+      if (provider === 'custom' && baseUrl && !isValidHttpUrl(baseUrl)) {
+        setTestStatus('error');
+        setTestMessage('URL precisa começar com http:// ou https://');
+        return;
+      }
     }
 
     setTestStatus('testing');
     setTestMessage(`Testando conexão com ${aiProviderLabel(ai)}...`);
 
     try {
-      await aiChat(ai, [{ role: 'user', content: 'Responda apenas: OK' }], { maxTokens: 10 });
+      // Backend: lucy 120s (Bonsai local é lento) / online 60s — margem p/ o erro do backend chegar
+      const timeoutMs = provider === 'lucy' ? 135_000 : 75_000;
+      await aiChat(ai, [{ role: 'user', content: 'Responda apenas: OK' }], { maxTokens: 10, timeoutMs });
       setTestStatus('success');
       setTestMessage('Conexão OK! Provedor de IA funcionando.');
     } catch (e: any) {
       setTestStatus('error');
-      setTestMessage(e?.message || 'Erro de conexão. Verifique a configuração.');
+      if (e?.name === 'TimeoutError') {
+        setTestMessage('Tempo esgotado. A IA não respondeu a tempo.');
+      } else {
+        setTestMessage(e?.message || 'Erro de conexão. Verifique a configuração.');
+      }
     }
   };
 
@@ -168,10 +210,10 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
         <div className="p-5 border-b border-slate-100 bg-gradient-to-r from-indigo-50 to-purple-50">
           <div className="flex items-center gap-2">
             <Bot className="w-5 h-5 text-indigo-600" />
-            <h3 className="text-sm font-bold text-slate-900">Configuração da IA Concierge</h3>
+            <h3 className="text-sm font-bold text-slate-900">⚡ Inteligência Artificial</h3>
           </div>
           <p className="text-[11px] text-slate-500 mt-1">
-            Escolha o provedor de IA que responderá seus convidados. O próximo dono do sistema só precisa trocar a API key aqui.
+            A conversa vai para a provedora escolhida; se ela falhar, o app pode cair no Hub (Lucy). Em "Outra", plugue qualquer provedora futura (URL + chave) — sem atualizar o app.
           </p>
         </div>
 
@@ -196,16 +238,10 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
                     type="radio"
                     name="ai-provider"
                     value={p.id}
-                    checked={localSettings.ai?.provider === p.id}
+                    checked={(localSettings.ai?.provider || 'lucy') === p.id}
                     onChange={() => setLocalSettings(prev => ({
                       ...prev,
-                      ai: {
-                        ...(prev.ai || { provider: 'groq', apiKey: '', model: '', baseUrl: '' }),
-                        provider: p.id,
-                        model: p.id === 'groq'
-                          ? ((prev.ai?.model || '').startsWith('openai/') ? prev.ai.model : 'openai/gpt-oss-120b')
-                          : (PROVIDER_MODELS[p.id]?.[0] ?? prev.ai?.model ?? ''),
-                      },
+                      ai: resetProviderFields(prev.ai, p.id),
                     }))}
                     className="mt-0.5 text-indigo-600 focus:ring-indigo-500"
                   />
@@ -218,14 +254,70 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
             </div>
           </div>
 
-          {/* API Key */}
-          {(localSettings.ai?.provider || 'groq') !== 'lucy' && (
+          {/* [LUCY] Base URL + Chave do Hub — nessa ordem */}
+          {(localSettings.ai?.provider || 'lucy') === 'lucy' && (
+            <div className="space-y-5">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
+                  <Link className="w-3.5 h-3.5 text-indigo-600" />
+                  <span>Base URL</span>
+                </label>
+                <input
+                  type="text"
+                  value={localSettings.ai?.baseUrl || ''}
+                  onChange={(e) => setLocalSettings(prev => ({
+                    ...prev,
+                    ai: { ...(prev.ai || { provider: 'lucy', apiKey: '', model: '', baseUrl: LUCY_DEFAULT_URL }), baseUrl: e.target.value },
+                  }))}
+                  placeholder={LUCY_DEFAULT_URL}
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 font-mono text-[11px] focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                />
+                <p className="text-[10px] text-slate-400 mt-1">URL da sua Lucy (padrão: {LUCY_DEFAULT_URL}).</p>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
+                  <Key className="w-3.5 h-3.5 text-indigo-600" />
+                  <span>Chave do Hub (X-Client-API-Key)</span>
+                </label>
+                <div className="relative">
+                  <input
+                    type={showApiKey ? 'text' : 'password'}
+                    value={localSettings.ai?.apiKey || ''}
+                    onChange={(e) => setLocalSettings(prev => ({
+                      ...prev,
+                      ai: { ...(prev.ai || { provider: 'lucy', apiKey: '', model: '', baseUrl: LUCY_DEFAULT_URL }), apiKey: e.target.value },
+                    }))}
+                    placeholder="EVT-..."
+                    className="w-full p-2.5 pr-10 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 font-mono text-[11px] focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowApiKey(!showApiKey)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    {showApiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                {(localSettings.ai?.apiKey || '').trim() ? (
+                  <p className="text-[10px] text-emerald-600 mt-1 font-semibold">✓ Chave configurada</p>
+                ) : (
+                  <p className="text-[10px] text-amber-600 mt-1 font-semibold">⚠ Sem chave — as respostas de IA estarão indisponíveis.</p>
+                )}
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Cole a chave da sua provedora de IA. Ela fica salva somente neste navegador (localStorage) e é enviada a cada chamada no header X-Client-API-Key (Hub) ou Authorization (outras provedoras) e nunca vai para o bundle.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* [ONLINE] API Key da provedora — nessa ordem */}
+          {(localSettings.ai?.provider || 'lucy') !== 'lucy' && (
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
                 <Key className="w-3.5 h-3.5 text-indigo-600" />
                 <span>
-                  API Key
-                  {!AI_PROVIDERS.find(p => p.id === (localSettings.ai?.provider || 'groq'))?.needsKey && ' (opcional)'}
+                  API Key da provedora
+                  {!AI_PROVIDERS.find(p => p.id === (localSettings.ai?.provider || 'lucy'))?.needsKey && ' (opcional)'}
                 </span>
               </label>
               <div className="relative">
@@ -234,30 +326,35 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
                   value={localSettings.ai?.apiKey || ''}
                   onChange={(e) => setLocalSettings(prev => ({
                     ...prev,
-                    ai: { ...(prev.ai || { provider: 'groq', apiKey: '', model: '', baseUrl: '' }), apiKey: e.target.value },
+                    ai: { ...(prev.ai || { provider: 'lucy', apiKey: '', model: '', baseUrl: LUCY_DEFAULT_URL }), apiKey: e.target.value },
                   }))}
-                  placeholder={AI_PROVIDERS.find(p => p.id === (localSettings.ai?.provider || 'groq'))?.keyHint}
+                  placeholder={AI_PROVIDERS.find(p => p.id === (localSettings.ai?.provider || 'lucy'))?.keyHint}
                   className="w-full p-2.5 pr-10 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 font-mono text-[11px] focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowApiKey(!showApiKey)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
-                >
-                  {showApiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-              <p className="text-[10px] text-slate-400 mt-1">
-                Nunca compartilhe esta chave. Ela fica salva apenas no navegador do administrador.
-                {AI_PROVIDERS.find(p => p.id === (localSettings.ai?.provider || 'groq'))?.keyUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setShowApiKey(!showApiKey)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    {showApiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                {(localSettings.ai?.apiKey || '').trim() ? (
+                  <p className="text-[10px] text-emerald-600 mt-1 font-semibold">✓ Chave configurada</p>
+                ) : (
+                  <p className="text-[10px] text-amber-600 mt-1 font-semibold">⚠ Sem chave — as respostas de IA estarão indisponíveis.</p>
+                )}
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Enviada como Bearer a cada chamada. Nunca vai para o bundle/git.
+                {AI_PROVIDERS.find(p => p.id === (localSettings.ai?.provider || 'lucy'))?.keyUrl && (
                   <> Obtenha sua chave em{' '}
                     <a
-                      href={AI_PROVIDERS.find(p => p.id === (localSettings.ai?.provider || 'groq'))?.keyUrl}
+                      href={AI_PROVIDERS.find(p => p.id === (localSettings.ai?.provider || 'lucy'))?.keyUrl}
                       target="_blank"
                       rel="noopener"
                       className="text-indigo-600 underline font-semibold"
                     >
-                      {AI_PROVIDERS.find(p => p.id === (localSettings.ai?.provider || 'groq'))?.keyUrl?.replace('https://', '')}
+                      {AI_PROVIDERS.find(p => p.id === (localSettings.ai?.provider || 'lucy'))?.keyUrl?.replace('https://', '')}
                     </a>
                   </>
                 )}
@@ -265,27 +362,25 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
             </div>
           )}
 
-          {/* Base URL (lucy / custom) */}
-          {(localSettings.ai?.provider === 'custom' || localSettings.ai?.provider === 'lucy') && (
+          {/* Base URL — só no modo Custom */}
+          {localSettings.ai?.provider === 'custom' && (
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
                 <Link className="w-3.5 h-3.5 text-indigo-600" />
-                <span>URL da API</span>
+                <span>Base URL</span>
               </label>
               <input
                 type="text"
                 value={localSettings.ai?.baseUrl || ''}
                 onChange={(e) => setLocalSettings(prev => ({
                   ...prev,
-                  ai: { ...(prev.ai || { provider: 'groq', apiKey: '', model: '', baseUrl: '' }), baseUrl: e.target.value },
+                  ai: { ...(prev.ai || { provider: 'custom', apiKey: '', model: '', baseUrl: '' }), baseUrl: e.target.value },
                 }))}
-                placeholder={localSettings.ai?.provider === 'lucy' ? 'http://localhost:8080' : 'https://api.seuprovedor.com/v1'}
+                placeholder="https://api.seuprovedor.com/v1"
                 className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 font-mono text-[11px] focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
               />
               <p className="text-[10px] text-slate-400 mt-1">
-                {localSettings.ai?.provider === 'lucy'
-                  ? 'URL da sua Lucy (padrão: http://localhost:8080).'
-                  : 'Endpoint compatível com a API da OpenAI (termina em /v1).'}
+                Endpoint compatível com a API da OpenAI (termina em /v1). Precisa começar com http:// ou https://.
               </p>
             </div>
           )}
@@ -517,7 +612,13 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
       </div>
 
       {/* Save Button */}
-      <div className="flex justify-end">
+      <div className="flex flex-col items-end gap-2">
+        {saveError && (
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-red-600">
+            <AlertCircle className="w-3.5 h-3.5" />
+            <span>{saveError}</span>
+          </div>
+        )}
         <button
           onClick={handleSave}
           className="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold text-xs flex items-center gap-2 shadow-lg cursor-pointer transition-all active:scale-98"

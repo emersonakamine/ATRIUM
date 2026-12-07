@@ -177,8 +177,10 @@ export interface AiProviderConfig {
 }
 
 export interface AppSettings {
-  groqApiKey: string;
-  groqModel: string;
+  /** @deprecated migrado para ai.apiKey (load migra e o save não grava mais) */
+  groqApiKey?: string;
+  /** @deprecated migrado para ai.model (load migra e o save não grava mais) */
+  groqModel?: string;
   ai: AiProviderConfig;
   channelConfig: ChannelConfig;
 }

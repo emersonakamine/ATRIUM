@@ -82,7 +82,8 @@ export const EventAiConciergeView: React.FC<EventAiConciergeViewProps> = ({
   const aiProvider = appSettings.ai;
   const aiReady = !!aiProvider && (
     aiProvider.provider === 'lucy'
-    || (aiProvider.provider === 'custom' ? !!aiProvider.baseUrl : !!aiProvider.apiKey)
+      ? !!(aiProvider.apiKey || '').trim() && !!(aiProvider.baseUrl || '').trim()
+      : (aiProvider.provider === 'custom' ? !!aiProvider.baseUrl : !!(aiProvider.apiKey || '').trim())
   );
 
   // Default config if not present
