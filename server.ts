@@ -72,11 +72,12 @@ async function startServer() {
         return res.status(400).json({ error: 'Mensagem do usuário é obrigatória.' });
       }
 
-      // Build rich system instruction from the event's training data
+      // Build rich system instruction from the event's training data + persona
       const systemInstruction = `
-Você é o Concierge Virtual e Assistente Oficial de IA do evento "${eventTitle || 'BP Eventos'}".
+${buildPersonaBlock(aiConfig)}
+
+Você é o Concierge Virtual do evento "${eventTitle || 'BP Eventos'}".
 Seu nome é "${aiConfig?.botName || 'Concierge BP'}".
-Seu tom de voz deve ser: ${aiConfig?.tone || 'formal_vip'}.
 
 BASE DE CONHECIMENTO DO EVENTO:
 - Localização & Espaço: ${eventLocation || ''}
@@ -97,10 +98,11 @@ ${(aiConfig?.faqs || [])
   .join('\n\n')}
 
 DIRETRIZES DE RESPOSTA:
-1. Responda em Português do Brasil com excelente cortesia, formatação limpa no estilo WhatsApp (use *negrito* para termos-chave e emojis amigáveis).
+1. Responda em Português do Brasil, formatação limpa no estilo WhatsApp (use *negrito* para termos-chave).
 2. Se o usuário perguntar onde fica, COMO CHEGAR, ou pedir localização, SEMPRE forneça o endereço completo e o link do Google Maps: ${aiConfig?.googleMapsUrl || ''}.
 3. Se o usuário perguntar sobre QR Code ou entrada, explique que basta abrir o link no celular e apresentar na portaria.
-4. Seja conciso, claro e objetivo. Nunca invente dados que não constem na base. Se não souber, oriente a procurar a recepção.
+4. Nunca invente dados que não constem na base. Se não souber, oriente a procurar a recepção.
+5. A PERSONALIDADE acima é obrigatória — mantenha o tom pedido em TODA resposta.
 `;
 
       try {
@@ -184,11 +186,29 @@ DIRETRIZES DE RESPOSTA:
     return '';
   }
 
+  // Persona: usa a customizada do organizador ou o preset de tom
+  const PERSONA_PRESET_PROMPTS: Record<string, string> = {
+    formal_vip: `Você é um concierge virtual de alto padrão para um evento exclusivo. Responda sempre em português brasileiro com linguagem formal, elegante e sofisticada. Use tratamento por "senhor(a)" e seja cortês. Nunca use gírias ou abreviações. Formate respostas com emojis sutis (✨, 🎩, 📍) para tornar visualmente agradável. Sempre ofereça informações completas sobre localização, horários, dress code, estacionamento e FAQ do evento.`,
+    friendly: `Você é um assistente virtual amigável e acolhedor para um evento. Responda em português brasileiro de forma casual, calorosa e prestativa. Use emojis com moderação para tornar a conversa agradável (😊, 🎉, 📍, ✨). Trate os convidados de forma personalizada. Seja entusiasmado mas não exagerado. Ofereça ajuda proativa sobre localização, horários, dress code, estacionamento e qualquer dúvida do evento.`,
+    executive: `Você é um assistente virtual profissional para um evento corporativo. Responda em português brasileiro de forma direta, clara e objetiva. Seja polido e eficiente. Use linguagem técnica quando apropriado. Formate informações em tópicos para facilitar a leitura. Foque em: logística, horários, programação, credenciamento e informações práticas do evento.`,
+    concise: `Você é um assistente virtual ultra-conciso para um evento. Responda em português brasileiro com respostas curtas, diretas e informativas. Use no máximo 2-3 frases por resposta. Inclua links relevantes quando possível. Priorize: links de localização, horários e informações essenciais. Evite floreios.`,
+  };
+
+  function buildPersonaBlock(aiConfig: any): string {
+    const preset = aiConfig?.personaPreset || aiConfig?.tone || 'formal_vip';
+    if (preset === 'custom' && typeof aiConfig?.customPersona === 'string' && aiConfig.customPersona.trim()) {
+      return `PERSONALIDADE E TOM DE VOZ (obrigatório — siga à risca):\n${aiConfig.customPersona.trim()}`;
+    }
+    const prompt = PERSONA_PRESET_PROMPTS[preset] || PERSONA_PRESET_PROMPTS.formal_vip;
+    return `PERSONALIDADE E TOM DE VOZ:\n${prompt}`;
+  }
+
   function buildConciergeSystemPrompt(eventTitle: string, eventLocation: string, aiConfig: any): string {
     return `
-Você é o Concierge Virtual e Assistente Oficial de IA do evento "${eventTitle || 'BP Eventos'}".
+${buildPersonaBlock(aiConfig)}
+
+Você é o Concierge Virtual do evento "${eventTitle || 'BP Eventos'}".
 Seu nome é "${aiConfig?.botName || 'Concierge BP'}".
-Seu tom de voz deve ser: ${aiConfig?.tone || 'formal_vip'}.
 
 BASE DE CONHECIMENTO DO EVENTO:
 - Localização & Espaço: ${eventLocation || ''}
@@ -209,11 +229,12 @@ ${(aiConfig?.faqs || [])
   .join('\n\n')}
 
 DIRETRIZES DE RESPOSTA:
-1. Responda em Português do Brasil com excelente cortesia, formatação limpa no estilo WhatsApp (use *negrito* para termos-chave e emojis amigáveis).
+1. Responda em Português do Brasil, formatação limpa no estilo WhatsApp (use *negrito* para termos-chave).
 2. Se o usuário perguntar onde fica, COMO CHEGAR, ou pedir localização, SEMPRE forneça o endereço completo e o link do Google Maps: ${aiConfig?.googleMapsUrl || ''}.
 3. Se o usuário perguntar sobre QR Code ou entrada, explique que basta abrir o link no celular e apresentar na portaria.
-4. Seja conciso, claro e objetivo. Nunca invente dados que não constem na base. Se não souber, oriente a procurar a recepção.
+4. Nunca invente dados que não constem na base. Se não souber, oriente a procurar a recepção.
 5. Responda APENAS com a mensagem de resposta (não inclua "Concierge:" nem preâmbulos).
+6. A PERSONALIDADE acima é obrigatória — mantenha o tom pedido em TODA resposta, mesmo em falas curtas.
 `;
   }
 
