@@ -364,7 +364,7 @@ Adriana Luiz Chiesorin\t3408229961@bellinatiperez.com.br\t5541984340566\t${third
             docNumber: r.doc,
             companions: r.companions,
             publicCode: r.orderId ? r.orderId : undefined,
-            status: 'confirmed',
+            status: 'pending',
             emailStatus: 'not_sent',
             whatsappStatus: 'not_sent',
           };

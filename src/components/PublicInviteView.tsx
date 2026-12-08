@@ -174,6 +174,20 @@ export const PublicInviteView: React.FC<PublicInviteViewProps> = ({
   };
 
   const isEventExpired = event.status === 'completed' || event.status === 'archived';
+
+  // Data de corte do RSVP (organizador define no Landing Page)
+  const rsvpDeadlinePassed = React.useMemo(() => {
+    const deadline: string = landing.rsvpDeadline || '';
+    if (!deadline) return false;
+    const d = /^\d{4}-\d{2}-\d{2}$/.test(deadline)
+      ? new Date(deadline + 'T23:59:59')
+      : new Date(deadline);
+    if (Number.isNaN(d.getTime())) return false; // texto livre sem data parseável → não bloqueia
+    return new Date() > d;
+  }, [landing.rsvpDeadline]);
+
+  const rsvpAlreadyAnswered = rsvpStatus === 'confirmed' || rsvpStatus === 'cancelled';
+
   const mapsUrl = landing.googleMapsUrl || `https://maps.google.com/?q=${encodeURIComponent(landing.venueName + ' ' + landing.address)}`;
   const wazeUrl = landing.wazeUrl || `https://waze.com/ul?q=${encodeURIComponent(landing.venueName + ' ' + landing.address)}`;
 
@@ -409,12 +423,16 @@ export const PublicInviteView: React.FC<PublicInviteViewProps> = ({
                 </h3>
               </div>
               <span className="text-[10px] text-slate-400 font-medium">
-                {landing.rsvpDeadline}
+                {rsvpDeadlinePassed ? '⏰ Prazo encerrado' : landing.rsvpDeadline}
               </span>
             </div>
 
             <p className="text-xs text-slate-300 leading-relaxed">
-              Por favor, confirme se você comparecerá ao evento para garantirmos seu lugar e prepararmos a melhor recepção gastronômica.
+              {rsvpAlreadyAnswered
+                ? 'Sua resposta já foi registrada. Obrigado por nos avisar!'
+                : rsvpDeadlinePassed
+                ? 'O prazo de confirmação de presença já se encerrou. Em caso de dúvidas, fale com a organização.'
+                : 'Por favor, confirme se você comparecerá ao evento para garantirmos seu lugar e prepararmos a melhor recepção gastronômica.'}
             </p>
 
             {rsvpFeedback && (
@@ -424,6 +442,7 @@ export const PublicInviteView: React.FC<PublicInviteViewProps> = ({
               </div>
             )}
 
+            {!rsvpAlreadyAnswered && !rsvpDeadlinePassed && (
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <button
                 type="button"
@@ -457,6 +476,34 @@ export const PublicInviteView: React.FC<PublicInviteViewProps> = ({
                 <span>Não Poderei Ir</span>
               </button>
             </div>
+            )}
+
+            {rsvpAlreadyAnswered && (
+              <div className={`p-3 rounded-xl text-xs font-bold flex items-center gap-2 border ${
+                rsvpStatus === 'confirmed'
+                  ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                  : 'bg-red-500/15 border-red-500/30 text-red-300'
+              }`}>
+                {rsvpStatus === 'confirmed' ? (
+                  <>
+                    <Check className="w-4 h-4 shrink-0" />
+                    <span>✓ Presença confirmada! Não é possível alterar.</span>
+                  </>
+                ) : (
+                  <>
+                    <X className="w-4 h-4 shrink-0" />
+                    <span>Ausência registrada. Não é possível alterar.</span>
+                  </>
+                )}
+              </div>
+            )}
+
+            {rsvpDeadlinePassed && !rsvpAlreadyAnswered && (
+              <div className="p-3 rounded-xl text-xs font-bold flex items-center gap-2 border bg-amber-500/15 border-amber-500/30 text-amber-300">
+                <Clock className="w-4 h-4 shrink-0" />
+                <span>⏰ Prazo de confirmação encerrado.</span>
+              </div>
+            )}
           </section>
         )}
 

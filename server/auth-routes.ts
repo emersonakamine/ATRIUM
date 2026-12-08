@@ -426,6 +426,43 @@ export function registerAuthRoutes(app: Express): void {
       if (guest.status === 'blocked') {
         return res.status(403).json({ success: false, error: 'Este convite está bloqueado.' });
       }
+      if (guest.status === 'confirmed' || guest.status === 'cancelled') {
+        return res.status(409).json({
+          success: false,
+          error: 'Sua resposta já foi registrada anteriormente. Não é possível alterar.',
+          status: guest.status,
+        });
+      }
+
+      // Data de corte: organizador define até quando aceita confirmação
+      let rsvpClosed = false;
+      let deadlineLabel = '';
+      if (guest.eventId) {
+        const { data: evt } = await admin
+          .from('events')
+          .select('"landingPageConfig"')
+          .eq('id', guest.eventId)
+          .maybeSingle();
+        const cfg = evt?.landingPageConfig || {};
+        if (cfg.allowRsvp === false) {
+          return res.status(403).json({ success: false, error: 'Confirmação de presença desativada para este evento.' });
+        }
+        const deadline: string = cfg.rsvpDeadline || '';
+        // aceita YYYY-MM-DD ou texto livre com data parseável
+        const deadlineDate = /^\d{4}-\d{2}-\d{2}$/.test(deadline)
+          ? new Date(deadline + 'T23:59:59')
+          : (!deadline || /^\d+$/.test(deadline) ? null : new Date(deadline));
+        if (deadlineDate && !Number.isNaN(deadlineDate.getTime())) {
+          deadlineLabel = deadline;
+          if (new Date() > deadlineDate) rsvpClosed = true;
+        }
+      }
+      if (rsvpClosed) {
+        return res.status(410).json({
+          success: false,
+          error: `Prazo de confirmação encerrado${deadlineLabel ? ` (${deadlineLabel})` : ''}. Entre em contato com a organização.`,
+        });
+      }
 
       const nextStatus = isConfirmed ? 'confirmed' : 'cancelled';
       const { error: updErr } = await admin

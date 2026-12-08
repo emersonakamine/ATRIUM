@@ -759,14 +759,17 @@ export const EventLandingPageView: React.FC<EventLandingPageViewProps> = ({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-slate-700">Prazo Limite de Confirmação</label>
+                    <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-blue-600" />
+                      <span>Data de Corte para Confirmação</span>
+                    </label>
                     <input
-                      type="text"
+                      type="date"
                       value={config.rsvpDeadline || ''}
                       onChange={(e) => handleUpdateField('rsvpDeadline', e.target.value)}
-                      placeholder="Ex: Até 48h antes do evento"
                       className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold focus:bg-white focus:border-blue-500 focus:outline-hidden"
                     />
+                    <p className="text-[10px] text-slate-400">Após essa data, o botão de confirmação é desativado automaticamente.</p>
                   </div>
 
                   <div className="space-y-1.5">

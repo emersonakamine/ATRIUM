@@ -970,7 +970,7 @@ export default function App() {
       email: newGuestData.email || '',
       phone: newGuestData.phone || '',
       ticketCategoryId: newGuestData.ticketCategoryId || currentEventCategories[0].id,
-      status: 'confirmed',
+      status: 'pending',
       isCheckedIn: false,
       emailStatus: 'not_sent',
       whatsappStatus: 'not_sent',
@@ -1004,7 +1004,7 @@ export default function App() {
         email: item.email || '',
         phone: item.phone || '',
         ticketCategoryId: item.ticketCategoryId || currentEventCategories[0].id,
-        status: 'confirmed',
+        status: 'pending',
         isCheckedIn: false,
         emailStatus: 'not_sent',
         whatsappStatus: 'not_sent',
@@ -1076,6 +1076,8 @@ export default function App() {
   const handleUpdateGuestRsvp = async (guestId: string, isConfirmed: boolean) => {
     const targetGuest = guests.find(g => g.id === guestId);
     if (!targetGuest) return;
+    // Bloqueio local extra: já respondeu
+    if (targetGuest.status === 'confirmed' || targetGuest.status === 'cancelled') return;
 
     const newStatus = isConfirmed ? 'confirmed' : 'cancelled';
     const updated: Guest = {
@@ -1095,10 +1097,14 @@ export default function App() {
         }),
       });
       if (!res.ok) {
-        console.warn('RSVP remote persistence returned:', res.status);
+        // Reverte o status local se o servidor rejeitou (já respondeu / prazo encerrado)
+        setGuests(prev => prev.map(g => g.id === guestId ? targetGuest : g));
+        const body = await res.json().catch(() => ({} as any));
+        console.warn('RSVP rejected:', res.status, body?.error);
       }
     } catch (e) {
       console.error('Error updating RSVP via API', e);
+      setGuests(prev => prev.map(g => g.id === guestId ? targetGuest : g));
     }
   };
 
