@@ -30,7 +30,6 @@ import {
   Laptop,
   Globe,
   Radio,
-  Sliders,
   Eye,
   Layers,
   Calendar,
@@ -64,8 +63,7 @@ export const DispatchCenterView: React.FC<DispatchCenterViewProps> = ({
     if (saved === 'api_gateway' || saved === 'web_browser' || saved === 'desktop_app') {
       return saved as WhatsappSendMethod;
     }
-    const hasZapi = localStorage.getItem('guestgate_zapi_instance_id') || localStorage.getItem('guestgate_gateway_url');
-    return hasZapi ? 'api_gateway' : 'desktop_app';
+    return 'desktop_app';
   });
   
   // Selected guest for interactive live preview
@@ -88,19 +86,9 @@ export const DispatchCenterView: React.FC<DispatchCenterViewProps> = ({
   const [bulkProgress, setBulkProgress] = React.useState(0);
   const [bulkStatusText, setBulkStatusText] = React.useState('');
 
-  // API Gateway Settings with localStorage persistence
-  const [gatewayType, setGatewayType] = React.useState<'zapi' | 'evolution'>(() => {
-    const saved = localStorage.getItem('guestgate_gateway_type') || '';
-    if (saved) return saved as 'zapi' | 'evolution';
-    const savedUrl = localStorage.getItem('guestgate_gateway_url') || '';
-    return savedUrl.includes('evolution') ? 'evolution' : 'zapi';
-  });
-  const [zapiInstanceId, setZapiInstanceId] = React.useState(() => localStorage.getItem('guestgate_zapi_instance_id') || '');
-  const [zapiToken, setZapiToken] = React.useState(() => localStorage.getItem('guestgate_zapi_token') || '');
-  const [zapiClientToken, setZapiClientToken] = React.useState(() => localStorage.getItem('guestgate_zapi_client_token') || '');
-
-  const [gatewayUrl, setGatewayUrl] = React.useState(() => localStorage.getItem('guestgate_gateway_url') || '');
-  const [gatewayToken, setGatewayToken] = React.useState(() => localStorage.getItem('guestgate_gateway_token') || '');
+  // Evolution API (único gateway suportado) — pré-preenchido com o que já funciona no .env
+  const [gatewayUrl, setGatewayUrl] = React.useState(() => localStorage.getItem('guestgate_gateway_url') || 'http://localhost:8081');
+  const [gatewayToken, setGatewayToken] = React.useState(() => localStorage.getItem('guestgate_gateway_token') || 'evolution-bp-eventos-2026');
   const [gatewayInstance, setGatewayInstance] = React.useState(() => {
     const saved = localStorage.getItem('guestgate_gateway_instance');
     // Corrige valor antigo salvo com underscore
@@ -116,7 +104,6 @@ export const DispatchCenterView: React.FC<DispatchCenterViewProps> = ({
   const [testPhone, setTestPhone] = React.useState('');
   const [isTestingApi, setIsTestingApi] = React.useState(false);
   const [testApiResult, setTestApiResult] = React.useState<{ success: boolean; message: string } | null>(null);
-  const [showDockerGuide, setShowDockerGuide] = React.useState(false);
   const [sendingGuestId, setSendingGuestId] = React.useState<string | null>(null);
   const [sentSuccessGuestId, setSentSuccessGuestId] = React.useState<string | null>(null);
   const [sendErrorMsg, setSendErrorMsg] = React.useState<string | null>(null);
@@ -125,15 +112,11 @@ export const DispatchCenterView: React.FC<DispatchCenterViewProps> = ({
   // Auto-save gateway settings to localStorage
   React.useEffect(() => {
     localStorage.setItem('guestgate_send_method', sendMethod);
-    localStorage.setItem('guestgate_gateway_type', gatewayType);
-    if (zapiInstanceId) localStorage.setItem('guestgate_zapi_instance_id', zapiInstanceId);
-    if (zapiToken) localStorage.setItem('guestgate_zapi_token', zapiToken);
-    localStorage.setItem('guestgate_zapi_client_token', zapiClientToken);
     if (gatewayUrl) localStorage.setItem('guestgate_gateway_url', gatewayUrl);
     if (gatewayToken) localStorage.setItem('guestgate_gateway_token', gatewayToken);
     if (gatewayInstance) localStorage.setItem('guestgate_gateway_instance', gatewayInstance);
     localStorage.setItem('guestgate_api_format', apiDispatchFormat);
-  }, [sendMethod, gatewayType, zapiInstanceId, zapiToken, zapiClientToken, gatewayUrl, gatewayToken, gatewayInstance, apiDispatchFormat]);
+  }, [sendMethod, gatewayUrl, gatewayToken, gatewayInstance, apiDispatchFormat]);
 
   // QR Code Cache for preview
   const [previewQrUrl, setPreviewQrUrl] = React.useState<string>('');
@@ -231,16 +214,8 @@ export const DispatchCenterView: React.FC<DispatchCenterViewProps> = ({
 
   // API Gateway Dispatch Helper
   const sendThroughApiGateway = async (phone: string, textMsg: string, imageDataUrl?: string) => {
-    // If Z-API is selected and we have separate fields
-    const effectiveZapiId = zapiInstanceId.trim();
-    const effectiveZapiToken = zapiToken.trim();
-    const effectiveUrl = gatewayUrl.trim() || (effectiveZapiId && effectiveZapiToken ? `https://api.z-api.io/instances/${effectiveZapiId}/token/${effectiveZapiToken}/send-text` : '');
+    const effectiveUrl = gatewayUrl.trim();
 
-    if (gatewayType === 'zapi' && !effectiveZapiId && !effectiveUrl) {
-      // Sem credencial Z-API: deixa o backend usar o fallback Evolution (.env)
-      console.warn('Sem config Z-API - usando fallback Evolution no backend');
-    }
-    
     // Check for dummy / placeholder values
     if (
       effectiveUrl.includes('SUA_INSTANCIA') ||
@@ -250,7 +225,7 @@ export const DispatchCenterView: React.FC<DispatchCenterViewProps> = ({
     ) {
       return {
         success: false,
-        error: 'A configuração contém dados de exemplo ("SUA_INSTANCIA" / "SEU_TOKEN"). É necessário substituir pelos dados reais da sua instância Z-API ou Evolution API.',
+        error: 'A configuração contém dados de exemplo. Substitua pela URL real da sua Evolution API.',
       };
     }
 
@@ -269,9 +244,6 @@ export const DispatchCenterView: React.FC<DispatchCenterViewProps> = ({
           gatewayUrl: effectiveUrl,
           gatewayToken: (gatewayToken || '').trim(),
           gatewayInstance: (gatewayInstance || '').trim(),
-          zapiInstanceId: effectiveZapiId,
-          zapiToken: effectiveZapiToken,
-          zapiClientToken: (zapiClientToken || '').trim(),
           phone: phone,
           message: textMsg,
           imageDataUrl: imageDataUrl,
@@ -293,7 +265,7 @@ export const DispatchCenterView: React.FC<DispatchCenterViewProps> = ({
       if (err.name === 'AbortError') {
         return {
           success: false,
-          error: 'Tempo limite esgotado ao conectar no servidor de envio (Timeout 20s). Verifique se sua Z-API está conectada no WhatsApp.',
+          error: 'Tempo limite esgotado ao conectar no servidor de envio (Timeout 20s). Verifique se a Evolution API está no ar e o WhatsApp conectado.',
         };
       }
       return {
@@ -391,8 +363,13 @@ export const DispatchCenterView: React.FC<DispatchCenterViewProps> = ({
     onLogAudit('status_reset', 'Status de envio de convites WhatsApp resetados para Pendente', undefined, undefined, 'info');
   };
 
-  // Bulk WhatsApp Dispatch (Automatic without tabs)
+  // Bulk WhatsApp Dispatch — só envia de verdade no modo API (App/Web não têm envio em background)
   const handleBulkDispatchWhatsapp = () => {
+    if (sendMethod !== 'api_gateway') {
+      setSendErrorMsg('Disparo em lote só funciona no modo "API Automática". No App/Web, envie um a um (abre o WhatsApp com o texto pronto).');
+      setTimeout(() => setSendErrorMsg(null), 7000);
+      return;
+    }
     const targets = guests.filter(g => g.whatsappStatus !== 'delivered');
     const dispatchList = targets.length > 0 ? targets : guests; // If all delivered, allow sending to all
     if (dispatchList.length === 0) return;
@@ -416,17 +393,23 @@ export const DispatchCenterView: React.FC<DispatchCenterViewProps> = ({
       const cleanPhone = target.phone.replace(/\D/g, '');
       const msg = buildMessage(target);
 
-      if (sendMethod === 'api_gateway') {
-        let cardPng: string | undefined = undefined;
-        if (apiDispatchFormat === 'card_image') {
-          try {
-            const targetCategory = categories.find(c => c.id === target.ticketCategoryId);
-            cardPng = generateGuestCardImage(target, event, targetCategory);
-          } catch (err) {
-            console.warn('Error generating card for batch target:', err);
-          }
+      let cardPng: string | undefined = undefined;
+      if (apiDispatchFormat === 'card_image') {
+        try {
+          const targetCategory = categories.find(c => c.id === target.ticketCategoryId);
+          cardPng = generateGuestCardImage(target, event, targetCategory);
+        } catch (err) {
+          console.warn('Error generating card for batch target:', err);
         }
-        await sendThroughApiGateway(cleanPhone, msg, cardPng);
+      }
+      const result = await sendThroughApiGateway(cleanPhone, msg, cardPng);
+      if (!result.success) {
+        setSendErrorMsg(`Erro ao enviar para ${target.name}: ${result.error}`);
+        setTimeout(() => setSendErrorMsg(null), 9000);
+        current++;
+        setBulkProgress(Math.round((current / dispatchList.length) * 100));
+        setBulkStatusText(`Falha em ${target.name} — seguindo para o próximo...`);
+        return;
       }
 
       onUpdateGuestStatus(target.id, {
@@ -692,21 +675,14 @@ export const DispatchCenterView: React.FC<DispatchCenterViewProps> = ({
             </div>
           </div>
 
-          {/* Explanation Tip Box */}
-          <div className="bg-amber-50/80 border border-amber-200/80 rounded-2xl p-3.5 text-xs text-amber-900 flex items-start gap-3">
+          {/* Explanation Tip Box — curto */}
+          <div className="bg-amber-50/80 border border-amber-200/80 rounded-2xl p-3 text-xs text-amber-900 flex items-start gap-3">
             <div className="p-1.5 bg-amber-100 text-amber-800 rounded-lg shrink-0 mt-0.5">
               <Sparkles className="w-4 h-4" />
             </div>
-            <div className="space-y-1">
-              <div className="font-bold text-amber-950 flex items-center gap-2">
-                <span>Por que o WhatsApp Web abre com texto e link?</span>
-              </div>
-              <p className="text-[11px] leading-relaxed text-amber-900/90">
-                Por regras de segurança do WhatsApp, links da web não podem injetar arquivos de imagem automaticamente sem autorização. Ao enviar a mensagem, o participante recebe o <strong>link direto do Convite Digital</strong>, onde ele abre o card desenhado interativo completo no celular.
-                <br />
-                📸 <strong>Quer colar a foto do convite na conversa?</strong> Use o botão <strong>"Copiar Imagem"</strong> abaixo e aperte <kbd className="px-1 py-0.5 bg-white border border-amber-300 rounded text-[10px] font-mono font-bold">Ctrl + V</kbd> no chat do WhatsApp!
-              </p>
-            </div>
+            <p className="text-[11px] leading-relaxed text-amber-900/90">
+              Por regras do WhatsApp, o envio abre com <strong>texto + link</strong> do convite. Para colar a imagem do card, use <strong>"Copiar Imagem"</strong> e dê <kbd className="px-1 py-0.5 bg-white border border-amber-300 rounded text-[10px] font-mono font-bold">Ctrl+V</kbd> no chat.
+            </p>
           </div>
 
           {/* Main 3-Column Work Area */}
@@ -913,23 +889,25 @@ export const DispatchCenterView: React.FC<DispatchCenterViewProps> = ({
 
                 {/* Bulk Dispatch Button & Reset */}
                 <div className="pt-2 space-y-2">
-                  <button
-                    type="button"
-                    disabled={isBulkSending || guests.length === 0}
-                    onClick={handleBulkDispatchWhatsapp}
-                    className={`w-full py-2.5 px-4 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all shadow-md ${
-                      !isBulkSending && guests.length > 0
-                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-600/20 cursor-pointer active:scale-98'
-                        : 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none'
-                    }`}
-                  >
-                    <Zap className="w-4 h-4" />
-                    <span>
-                      {pendingWhatsapp.length > 0
+                <button
+                  type="button"
+                  disabled={isBulkSending || guests.length === 0 || sendMethod !== 'api_gateway'}
+                  onClick={handleBulkDispatchWhatsapp}
+                  className={`w-full py-2.5 px-4 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all shadow-md ${
+                    !isBulkSending && guests.length > 0 && sendMethod === 'api_gateway'
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-600/20 cursor-pointer active:scale-98'
+                      : 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none'
+                  }`}
+                >
+                  <Zap className="w-4 h-4" />
+                  <span>
+                    {sendMethod !== 'api_gateway'
+                      ? 'Lote: use o modo API Automática'
+                      : pendingWhatsapp.length > 0
                         ? `Disparar Todos os ${pendingWhatsapp.length} Pendentes em Lote`
                         : `Reenviar para Todos os ${guests.length} Participantes em Lote`}
-                    </span>
-                  </button>
+                  </span>
+                </button>
 
                   {sendErrorMsg && (
                     <div className="p-2.5 bg-red-50 text-red-800 border border-red-200 rounded-xl text-xs flex items-start gap-2">
@@ -1172,221 +1150,65 @@ export const DispatchCenterView: React.FC<DispatchCenterViewProps> = ({
         </div>
       )}
 
-      {/* Gateway Settings Tab View */}
+      {/* Gateway Settings Tab View — só Evolution (o que funciona) */}
       {activeTab === 'gateway_settings' && (
         <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-6 text-xs">
-          <div className="pb-4 border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-              <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
-                <Settings2 className="w-5 h-5 text-purple-600" />
-                <span>Configuração de Disparos Automáticos via WhatsApp (API)</span>
-              </h3>
-              <p className="text-xs text-slate-500 mt-1">
-                Envie os convites e QR Codes em segundo plano diretamente para o WhatsApp dos participantes sem precisar abrir abas manuais.
-              </p>
-            </div>
-
-            {/* Quick Presets */}
-            <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-xl">
-              <button
-                type="button"
-                onClick={() => {
-                  setGatewayType('zapi');
-                  if (!gatewayUrl || gatewayUrl.includes('evolution')) {
-                    setGatewayUrl('https://api.z-api.io/instances/SUA_INSTANCIA/token/SEU_TOKEN/send-text');
-                  }
-                }}
-                className={`px-3 py-1.5 font-bold rounded-lg text-xs cursor-pointer transition-all ${
-                  gatewayType === 'zapi'
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                ⚡ Z-API (Mais Fácil / Plug & Play)
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setGatewayType('evolution');
-                  if (!gatewayUrl || gatewayUrl.includes('z-api')) {
-                    setGatewayUrl('https://evolution.seudominio.com.br');
-                  }
-                }}
-                className={`px-3 py-1.5 font-bold rounded-lg text-xs cursor-pointer transition-all ${
-                  gatewayType === 'evolution'
-                    ? 'bg-purple-600 text-white shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                🐳 Evolution API v2 (Docker/VPS)
-              </button>
-            </div>
+          <div className="pb-4 border-b border-slate-100">
+            <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
+              <Settings2 className="w-5 h-5 text-purple-600" />
+              <span>Disparo Automático via WhatsApp (Evolution API)</span>
+            </h3>
+            <p className="text-xs text-slate-500 mt-1">
+              Já vem configurado para o servidor local. Envie em segundo plano sem abrir abas — inclusive em lote.
+            </p>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Form Column (6 cols) */}
-            <div className="lg:col-span-6 space-y-4">
-              {gatewayType === 'zapi' ? (
-                /* Z-API Specific Form Fields */
-                <>
-                  <div className="p-3.5 bg-blue-50/80 border border-blue-200 rounded-xl space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-1.5 font-bold text-blue-900 text-xs">
-                        <Zap className="w-4 h-4 text-blue-600" />
-                        <span>Configuração Z-API (3 Campos)</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveTab('whatsapp');
-                          setSendMethod('desktop_app');
-                        }}
-                        className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-[11px] cursor-pointer transition-colors shadow-xs"
-                      >
-                        👉 Prefiro Disparo sem API (WhatsApp Web/App)
-                      </button>
-                    </div>
-                    <p className="text-[11px] text-blue-800 leading-relaxed">
-                      Para disparo 100% em segundo plano, preencha os 3 dados abaixo do seu painel Z-API:
-                    </p>
-                  </div>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Form */}
+            <div className="space-y-4">
+              <div>
+                <label className="font-bold text-slate-700 block mb-1">
+                  1. URL da Evolution API:
+                </label>
+                <input
+                  type="text"
+                  placeholder="http://localhost:8081"
+                  value={gatewayUrl}
+                  onChange={(e) => setGatewayUrl(e.target.value)}
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:bg-white focus:ring-2 focus:ring-purple-500/20"
+                />
+              </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="font-bold text-slate-700 block mb-1 text-xs">
-                        1. ID da Instância:
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="ex: 3F7B4A1B64AB7169CD2D627646EA55D4"
-                        value={zapiInstanceId}
-                        onChange={(e) => {
-                          let val = e.target.value.trim();
-                          if (val.includes('/instances/')) {
-                            const match = val.match(/\/instances\/([^\/]+)\/token\/([^\/]+)/);
-                            if (match) {
-                              setZapiInstanceId(match[1]);
-                              setZapiToken(match[2]);
-                              setGatewayUrl(val);
-                              return;
-                            }
-                          }
-                          setZapiInstanceId(val);
-                          if (val && zapiToken) {
-                            setGatewayUrl(`https://api.z-api.io/instances/${val}/token/${zapiToken}/send-text`);
-                          }
-                        }}
-                        className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:bg-white focus:ring-2 focus:ring-blue-500/20"
-                      />
-                    </div>
+              <div>
+                <label className="font-bold text-slate-700 block mb-1">
+                  2. API Key:
+                </label>
+                <input
+                  type="password"
+                  placeholder="Chave da Evolution API"
+                  value={gatewayToken}
+                  onChange={(e) => setGatewayToken(e.target.value)}
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:bg-white focus:ring-2 focus:ring-purple-500/20"
+                />
+              </div>
 
-                    <div>
-                      <label className="font-bold text-slate-700 block mb-1 text-xs flex items-center justify-between">
-                        <span>2. Token da Instância:</span>
-                        <span className="text-[10px] text-blue-600 font-bold">Aba "Dados da instância"</span>
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="ex: 0F43A5365B0E844A3C8F16DE"
-                        value={zapiToken}
-                        onChange={(e) => {
-                          let val = e.target.value.trim();
-                          if (val.includes('/instances/')) {
-                            const match = val.match(/\/instances\/([^\/]+)\/token\/([^\/]+)/);
-                            if (match) {
-                              setZapiInstanceId(match[1]);
-                              setZapiToken(match[2]);
-                              setGatewayUrl(val);
-                              return;
-                            }
-                          }
-                          setZapiToken(val);
-                          if (zapiInstanceId && val) {
-                            setGatewayUrl(`https://api.z-api.io/instances/${zapiInstanceId}/token/${val}/send-text`);
-                          }
-                        }}
-                        className={`w-full p-2.5 bg-slate-50 border rounded-xl text-xs font-mono text-slate-800 focus:bg-white focus:ring-2 ${
-                          zapiInstanceId && zapiToken && zapiInstanceId === zapiToken
-                            ? 'border-red-400 bg-red-50 text-red-900 focus:ring-red-500/20'
-                            : 'border-slate-200 focus:ring-blue-500/20'
-                        }`}
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="font-bold text-slate-700 block mb-1 text-xs flex items-center justify-between">
-                      <span className="text-blue-900 font-bold">3. Client-Token da Z-API (Chave de Segurança da Conta):</span>
-                      <span className="text-[10px] text-purple-700 font-bold">Obrigatório na Z-API</span>
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="Cole aqui o Token de Segurança da sua conta Z-API"
-                      value={zapiClientToken}
-                      onChange={(e) => setZapiClientToken(e.target.value.trim())}
-                      className="w-full p-2.5 bg-white border-2 border-blue-300 rounded-xl text-xs font-mono text-slate-900 focus:border-blue-600 focus:ring-2 focus:ring-blue-500/20"
-                    />
-                    <div className="mt-1.5 p-2 bg-blue-50/60 rounded-lg text-[11px] text-blue-900 leading-tight space-y-1">
-                      <p>
-                        🔍 <strong>Como pegar o Client-Token em 10 segundos:</strong>
-                      </p>
-                      <p className="text-slate-600">
-                        1. No painel da Z-API, clique no menu lateral <strong>"Segurança"</strong> (ou no seu nome <strong>Emerson Akamine</strong> no topo direito &gt; <strong>Segurança</strong>).
-                      </p>
-                      <p className="text-slate-600">
-                        2. No módulo <strong>"Token de Segurança da Conta"</strong>, clique em <strong>"Configurar agora" / "Ativar token"</strong>, copie o código e cole no campo acima!
-                      </p>
-                    </div>
-                  </div>
-                </>
-              ) : (
-                /* Evolution API Form Fields */
-                <>
-                  <div>
-                    <label className="font-bold text-slate-700 block mb-1">
-                      1. URL Base da sua Evolution API:
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="https://evolution.seudominio.com.br"
-                      value={gatewayUrl}
-                      onChange={(e) => setGatewayUrl(e.target.value)}
-                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:bg-white focus:ring-2 focus:ring-purple-500/20"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="font-bold text-slate-700 block mb-1">
-                      2. API Key Global (AUTHENTICATION_API_KEY):
-                    </label>
-                    <input
-                      type="password"
-                      placeholder="Chave secreta configurada no .env da Evolution API"
-                      value={gatewayToken}
-                      onChange={(e) => setGatewayToken(e.target.value)}
-                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:bg-white focus:ring-2 focus:ring-purple-500/20"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="font-bold text-slate-700 block mb-1">
-                      3. Nome da Instância no WhatsApp:
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="ex: bp-eventos"
-                      value={gatewayInstance}
-                      onChange={(e) => setGatewayInstance(e.target.value)}
-                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:bg-white focus:ring-2 focus:ring-purple-500/20"
-                    />
-                  </div>
-                </>
-              )}
+              <div>
+                <label className="font-bold text-slate-700 block mb-1">
+                  3. Instância:
+                </label>
+                <input
+                  type="text"
+                  placeholder="bp-eventos"
+                  value={gatewayInstance}
+                  onChange={(e) => setGatewayInstance(e.target.value)}
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 focus:bg-white focus:ring-2 focus:ring-purple-500/20"
+                />
+              </div>
 
               {/* Format Selector */}
               <div className="p-3.5 bg-purple-50/50 border border-purple-200 rounded-2xl space-y-2">
                 <label className="font-bold text-purple-950 block text-xs">
-                  {gatewayType === 'zapi' ? '3. Formato do Disparo no WhatsApp:' : '4. Formato do Disparo no WhatsApp:'}
+                  4. Formato do Disparo:
                 </label>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <button
@@ -1480,126 +1302,40 @@ export const DispatchCenterView: React.FC<DispatchCenterViewProps> = ({
               </div>
             </div>
 
-            {/* Helper Column (6 cols) */}
-            <div className="lg:col-span-6 space-y-4">
-              {gatewayType === 'zapi' ? (
-                <div className="bg-blue-50/70 rounded-2xl border border-blue-200 p-5 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2 font-bold text-blue-950 text-sm">
-                      <CheckCircle2 className="w-5 h-5 text-blue-600" />
-                      <span>Como Funciona o Disparo Z-API</span>
-                    </div>
+            {/* Status / Help */}
+            <div className="space-y-4">
+              <div className="bg-purple-50/70 rounded-2xl border border-purple-200 p-5 space-y-3">
+                <div className="flex items-center gap-2 font-bold text-purple-950 text-sm">
+                  <CheckCircle2 className="w-5 h-5 text-purple-600" />
+                  <span>Como funciona</span>
+                </div>
+                <div className="space-y-2.5 text-[11px] text-purple-900/90 leading-relaxed">
+                  <div className="bg-white p-3 rounded-xl border border-purple-200 shadow-xs">
+                    <strong className="text-purple-950">1. App Desktop / WhatsApp Web</strong>
+                    <p className="text-slate-600 mt-0.5">Clicar em Enviar abre o WhatsApp com o texto pronto — você confirma o envio. Ideal para poucos convites.</p>
                   </div>
-
-                  <div className="space-y-3 text-[11px] text-blue-900/90 leading-relaxed">
-                    <div className="bg-white p-3.5 rounded-xl border border-blue-200 space-y-1.5 shadow-xs">
-                      <div className="font-bold text-blue-950 flex items-center gap-1.5">
-                        <span className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center text-[10px] font-bold">1</span>
-                        <span>Credenciais da Instância (Campos 1 e 2)</span>
-                      </div>
-                      <p className="text-slate-600 leading-relaxed">
-                        No painel da Z-API, na aba <strong>"Dados da instância web"</strong>:
-                      </p>
-                      <ul className="list-disc list-inside text-slate-700 space-y-0.5 font-mono text-[10px] pl-1">
-                        <li><strong>ID da instância:</strong> <code className="bg-slate-100 px-1 py-0.5 rounded">3F7B4A1B64AB7169CD2D627646EA55D4</code></li>
-                        <li><strong>Token da instância:</strong> <code className="bg-slate-100 px-1 py-0.5 rounded">0F43A5365B0E844A3C8F16DE</code></li>
-                      </ul>
-                    </div>
-
-                    <div className="bg-white p-3.5 rounded-xl border border-blue-200 space-y-1.5 shadow-xs">
-                      <div className="font-bold text-blue-950 flex items-center gap-1.5">
-                        <span className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center text-[10px] font-bold">2</span>
-                        <span>Client-Token (Campo 3) — O motivo do aviso</span>
-                      </div>
-                      <p className="text-slate-600 leading-relaxed">
-                        A Z-API exige um <strong>Token de Segurança da Conta</strong> para autorizar disparos.
-                      </p>
-                      <div className="bg-blue-50 p-2.5 rounded-lg border border-blue-200 text-blue-950 text-[11px] space-y-1">
-                        <p>👉 No topo direito do painel da Z-API, clique no seu nome <strong>Emerson Akamine</strong> (ou menu lateral <strong>Segurança</strong>).</p>
-                        <p>👉 Ative o <strong>Token de Segurança</strong>, copie e cole no campo <strong>3. Client-Token</strong>!</p>
-                      </div>
-                    </div>
-
-                    {/* Direct alternative banner */}
-                    <div className="bg-gradient-to-r from-emerald-50 to-teal-50 p-4 rounded-xl border border-emerald-300 space-y-2">
-                      <div className="font-bold text-emerald-950 text-xs flex items-center gap-1.5">
-                        <span>🚀 Quer enviar agora sem configurar nenhuma chave?</span>
-                      </div>
-                      <p className="text-emerald-800 text-[11px] leading-relaxed">
-                        Você não precisa pagar nem configurar a Z-API se não quiser. O GuestGate QR possui o <strong>Modo Disparo Direto</strong>: você clica no convidado e ele abre seu WhatsApp Desktop ou Web já com o texto pronto!
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('whatsapp_desktop')}
-                        className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-2 cursor-pointer shadow-xs transition-all"
-                      >
-                        <Smartphone className="w-4 h-4" />
-                        <span>Abrir Disparo Direto (WhatsApp Web / Desktop)</span>
-                      </button>
-                    </div>
+                  <div className="bg-white p-3 rounded-xl border border-purple-200 shadow-xs">
+                    <strong className="text-purple-950">2. API Automática (esta aba)</strong>
+                    <p className="text-slate-600 mt-0.5">Envia em segundo plano, um a um ou em lote, direto pelo servidor Evolution. Precisa do WhatsApp conectado na instância.</p>
+                  </div>
+                  <div className="bg-white p-3 rounded-xl border border-purple-200 shadow-xs">
+                    <strong className="text-purple-950">3. Formato</strong>
+                    <p className="text-slate-600 mt-0.5">Card com QR Code (imagem PNG) ou só texto com link — escolha acima.</p>
                   </div>
                 </div>
-              ) : (
-                <div className="bg-purple-50/70 rounded-2xl border border-purple-200 p-4 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-purple-950 flex items-center gap-1.5">
-                      <Laptop className="w-4 h-4 text-purple-700" />
-                      <span>Guia Rápido: Como Subir a Evolution API (Docker)</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowDockerGuide(!showDockerGuide)}
-                      className="text-purple-700 font-bold text-[11px] hover:underline cursor-pointer"
-                    >
-                      {showDockerGuide ? 'Ocultar' : 'Ver Passo a Passo'}
-                    </button>
-                  </div>
+              </div>
 
-                  {showDockerGuide && (
-                    <div className="space-y-3 text-[11px] text-purple-900/90 leading-relaxed">
-                      <div className="space-y-1">
-                        <div className="font-bold text-purple-950">Passo 1: Criar arquivo <code className="bg-white/80 px-1 rounded font-mono">docker-compose.yml</code> no seu servidor:</div>
-                        <pre className="bg-slate-900 text-slate-100 p-2.5 rounded-xl font-mono text-[10px] overflow-x-auto leading-tight">
-{`version: '3.7'
-services:
-  evolution-api:
-    image: atendai/evolution-api:v2.1.2
-    container_name: evolution_api
-    restart: always
-    ports:
-      - "8080:8080"
-    environment:
-      - SERVER_URL=https://evolution.seudominio.com.br
-      - AUTHENTICATION_API_KEY=sua_chave_secreta_aqui
-      - DATABASE_ENABLED=false
-      - REDIS_ENABLED=false`}
-                        </pre>
-                      </div>
-
-                      <div className="space-y-1">
-                        <div className="font-bold text-purple-950">Passo 2: Iniciar o container</div>
-                        <div className="bg-white p-2 rounded-lg font-mono text-[10px] text-slate-800 border border-purple-200">
-                          docker compose up -d
-                        </div>
-                      </div>
-
-                      <div className="space-y-1">
-                        <div className="font-bold text-purple-950">Passo 3: Criar a Instância e Conectar o WhatsApp</div>
-                        <p className="text-[10px]">
-                          Acesse a interface ou use o endpoint <code className="font-mono bg-white px-1 rounded">/instance/create</code> com nome <code className="font-mono bg-white px-1 rounded">bp-eventos</code> e escaneie o QR Code com o aplicativo WhatsApp do seu celular.
-                        </p>
-                      </div>
-
-                      <div className="space-y-1">
-                        <div className="font-bold text-purple-950">Passo 4: Integrar no GuestGate QR</div>
-                        <p className="text-[10px]">
-                          Cole a URL, sua chave secreta e o nome da instância nos campos ao lado e clique em <strong>"Enviar Teste"</strong>!
-                        </p>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl text-[11px] text-slate-600 space-y-1.5">
+                <span className="font-bold text-slate-800 block text-xs">Servidor local</span>
+                <p>
+                  Evolution API rodando em <code className="font-mono bg-white px-1 rounded border border-slate-200">localhost:8081</code>,
+                  instância <code className="font-mono bg-white px-1 rounded border border-slate-200">bp-eventos</code>.
+                  Os campos já vêm preenchidos com esses valores.
+                </p>
+                <p className="text-slate-500">
+                  Se o WhatsApp desconectar, escaneie o QR Code no painel da Evolution ou peça ao administrador para reenviar o link do túnel.
+                </p>
+              </div>
             </div>
           </div>
         </div>

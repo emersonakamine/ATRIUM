@@ -1,6 +1,5 @@
 import React from 'react';
-import { AppSettings, ChannelConfig, AiProvider, AiProviderConfig } from '../types';
-import { apiFetch } from '../services/api';
+import { AppSettings, AiProvider, AiProviderConfig } from '../types';
 import { aiChat, aiProviderLabel } from '../services/aiChat';
 import { LUCY_DEFAULT_URL, HUB_KEY_STORAGE, isValidHttpUrl, resetProviderFields } from '../utils/aiProviderFields';
 import { 
@@ -53,9 +52,6 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
   const [saveError, setSaveError] = React.useState('');
   const [testStatus, setTestStatus] = React.useState<'idle' | 'testing' | 'success' | 'error'>('idle');
   const [testMessage, setTestMessage] = React.useState('');
-  const [baileysTestStatus, setBaileysTestStatus] = React.useState<'idle' | 'testing' | 'success' | 'error'>('idle');
-  const [baileysTestMessage, setBaileysTestMessage] = React.useState('');
-
   // Ensure channelConfig exists with defaults
   const channelConfig = localSettings.channelConfig || {
     whatsapp: {
@@ -160,33 +156,6 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
       } else {
         setTestMessage(e?.message || 'Erro de conexão. Verifique a configuração.');
       }
-    }
-  };
-
-  const handleTestBaileys = async () => {
-    setBaileysTestStatus('testing');
-    setBaileysTestMessage('Verificando servidor Baileys...');
-
-    try {
-      const sessionName = channelConfig.whatsapp?.sessionName || 'mi-sesion';
-      
-      // Usa proxy do servidor Node (/api/baileys/...)
-      const res = await apiFetch(`/api/baileys/api/sessions/${sessionName}/status`);
-      const data = await res.json();
-      
-      if (data.success && data.status === 'open') {
-        setBaileysTestStatus('success');
-        setBaileysTestMessage('WhatsApp conectado e funcionando!');
-      } else if (data.success && (data.status === 'connecting' || data.status === 'qr')) {
-        setBaileysTestStatus('error');
-        setBaileysTestMessage('Servidor online, mas WhatsApp ainda conectando. Escaneie o QR Code.');
-      } else {
-        setBaileysTestStatus('error');
-        setBaileysTestMessage(data.message || 'Sessão não encontrada.');
-      }
-    } catch {
-      setBaileysTestStatus('error');
-      setBaileysTestMessage('Servidor offline. Rode: node dist/server.cjs');
     }
   };
 
@@ -497,117 +466,16 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
         </div>
       </div>
 
-      {/* Channel Configuration - WhatsApp Baileys */}
+      {/* WhatsApp — aponta para o que funciona (Evolution na Central de Disparo) */}
       <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-        <div className="p-5 border-b border-slate-100 bg-gradient-to-r from-emerald-50 to-teal-50">
+        <div className="p-5 bg-gradient-to-r from-emerald-50 to-teal-50">
           <div className="flex items-center gap-2">
             <Zap className="w-5 h-5 text-emerald-600" />
-            <h3 className="text-sm font-bold text-slate-900">WhatsApp via Baileys (Gratuito)</h3>
+            <h3 className="text-sm font-bold text-slate-900">WhatsApp</h3>
           </div>
           <p className="text-[11px] text-slate-500 mt-1">
-            Envie convites e mensagens gratuitamente via WhatsApp. Requer servidor Baileys rodando em Docker.
+            Envio de convites pela <strong>Central de Disparo</strong> (Evolution API, já configurada no servidor). Lá você escolhe App Desktop, WhatsApp Web ou API Automática (lote).
           </p>
-        </div>
-
-        <div className="p-5 space-y-4">
-          {/* Status */}
-          <div className="flex items-center gap-3 p-3 bg-slate-50 rounded-xl">
-            <div className={`w-3 h-3 rounded-full ${channelConfig.whatsapp?.enabled ? 'bg-emerald-500' : 'bg-slate-300'}`} />
-            <span className="text-xs font-semibold text-slate-700">
-              {channelConfig.whatsapp?.enabled ? 'Ativado' : 'Desativado'}
-            </span>
-          </div>
-
-          {/* Config Fields */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">URL do Servidor Baileys</label>
-              <input
-                type="text"
-                value={channelConfig.whatsapp?.serverUrl || ''}
-                onChange={(e) => updateChannel('serverUrl', e.target.value)}
-                placeholder="http://localhost:3001"
-                className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-[11px] font-mono"
-              />
-              <p className="text-[10px] text-slate-400 mt-1">URL do servidor Docker Baileys</p>
-            </div>
-            <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">Nome da Sessão</label>
-              <input
-                type="text"
-                value={channelConfig.whatsapp?.sessionName || 'default'}
-                onChange={(e) => updateChannel('sessionName', e.target.value)}
-                placeholder="default"
-                className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-[11px] font-mono"
-              />
-              <p className="text-[10px] text-slate-400 mt-1">Identificador da sessão WhatsApp</p>
-            </div>
-          </div>
-
-          {/* Delay Config */}
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">Delay Mínimo (segundos)</label>
-              <input
-                type="number"
-                value={channelConfig.whatsapp?.delayMin || 15}
-                onChange={(e) => updateChannel('delayMin', Number(e.target.value))}
-                min={5}
-                max={120}
-                className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-[11px]"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-bold text-slate-600 mb-1">Delay Máximo (segundos)</label>
-              <input
-                type="number"
-                value={channelConfig.whatsapp?.delayMax || 45}
-                onChange={(e) => updateChannel('delayMax', Number(e.target.value))}
-                min={10}
-                max={300}
-                className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-[11px]"
-              />
-            </div>
-          </div>
-
-          {/* Warning */}
-          <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl">
-            <p className="text-[10px] text-amber-700">
-              <strong>⚠️ Importante:</strong> Use contas auxiliares, não a conta principal. 
-              O servidor Baileys deve estar rodando em Docker para enviar mensagens.
-              Recomendado: 15-45 segundos entre mensagens para evitar banimento.
-            </p>
-          </div>
-
-          {/* Test Button */}
-          <div className="flex items-center gap-3 pt-2">
-            <button
-              onClick={handleTestBaileys}
-              disabled={baileysTestStatus === 'testing'}
-              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
-            >
-              {baileysTestStatus === 'testing' ? (
-                <>
-                  <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  <span>Verificando...</span>
-                </>
-              ) : (
-                <>
-                  <Zap className="w-3.5 h-3.5" />
-                  <span>Testar Conexão</span>
-                </>
-              )}
-            </button>
-
-            {baileysTestStatus !== 'idle' && baileysTestStatus !== 'testing' && (
-              <div className={`flex items-center gap-1.5 text-[11px] font-semibold ${
-                baileysTestStatus === 'success' ? 'text-emerald-600' : 'text-red-600'
-              }`}>
-                {baileysTestStatus === 'success' ? <CheckCircle2 className="w-3.5 h-3.5" /> : <AlertCircle className="w-3.5 h-3.5" />}
-                <span>{baileysTestMessage}</span>
-              </div>
-            )}
-          </div>
         </div>
       </div>
 
