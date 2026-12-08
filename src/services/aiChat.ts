@@ -16,7 +16,8 @@ export async function aiChat(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       provider: config.provider,
-      apiKey: config.apiKey,
+      // Lucy: chave vive no .env do servidor — navegador nunca envia
+      apiKey: config.provider === 'lucy' ? '' : config.apiKey,
       model: config.model,
       baseUrl: config.baseUrl,
       messages,

@@ -80,9 +80,10 @@ export const EventAiConciergeView: React.FC<EventAiConciergeViewProps> = ({
   const [activeSubTab, setActiveSubTab] = React.useState<'training' | 'simulator' | 'webhook'>('training');
 
   const aiProvider = appSettings.ai;
+  // Lucy: chave fica no .env do servidor — navegador só precisa da Base URL
   const aiReady = !!aiProvider && (
     aiProvider.provider === 'lucy'
-      ? !!(aiProvider.apiKey || '').trim() && !!(aiProvider.baseUrl || '').trim()
+      ? true
       : (aiProvider.provider === 'custom' ? !!aiProvider.baseUrl : !!(aiProvider.apiKey || '').trim())
   );
 

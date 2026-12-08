@@ -14,7 +14,8 @@ import {
   Sparkles,
   MessageSquare,
   Zap,
-  Link
+  Link,
+  Shield
 } from 'lucide-react';
 
 interface AdminSettingsViewProps {
@@ -28,7 +29,7 @@ const GROQ_MODELS = [
 ];
 
 const AI_PROVIDERS: { id: AiProvider; name: string; description: string; keyUrl?: string; keyHint: string; needsKey: boolean }[] = [
-  { id: 'lucy', name: 'Lucy Hub (padrão)', description: 'Sua assistente Lucy. Usa a chave de cliente X-Client-API-Key.', keyHint: 'EVT-...', needsKey: true },
+  { id: 'lucy', name: 'Lucy Hub (padrão)', description: 'Sua assistente Lucy. Chave protegida no servidor — sem chave no navegador.', keyHint: '', needsKey: false },
   { id: 'groq', name: 'Groq (Gratuito)', description: 'Rápida e gratuita. Ideal para começar.', keyUrl: 'https://console.groq.com', keyHint: 'gsk_...', needsKey: true },
   { id: 'openai', name: 'OpenAI (ChatGPT)', description: 'Modelos GPT oficiais da OpenAI.', keyUrl: 'https://platform.openai.com/api-keys', keyHint: 'sk-...', needsKey: true },
   { id: 'gemini', name: 'Google Gemini', description: 'Modelos Gemini do Google AI Studio.', keyUrl: 'https://aistudio.google.com/apikey', keyHint: 'AIza...', needsKey: true },
@@ -81,11 +82,16 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
     }
     // Remove legados groqApiKey/groqModel do objeto salvo (migração no load do App)
     const { groqApiKey: _legacyKey, groqModel: _legacyModel, ...rest } = localSettings;
-    const toSave: AppSettings = { ...rest, ai: { ...ai, baseUrl } };
+    // Lucy: chave NÃO fica no navegador — limpa qualquer resquício legado
+    const aiSafe = ai.provider === 'lucy' ? { ...ai, apiKey: '' } : ai;
+    const toSave: AppSettings = { ...rest, ai: { ...aiSafe, baseUrl } };
     onUpdateSettings(toSave);
-    // Espelho SESMT (sesmt_client_ai_api_key): chave do campo no localStorage
     try {
-      localStorage.setItem(HUB_KEY_STORAGE, (ai.apiKey || '').trim());
+      if (ai.provider === 'lucy') {
+        localStorage.removeItem(HUB_KEY_STORAGE);
+      } else {
+        localStorage.setItem(HUB_KEY_STORAGE, (ai.apiKey || '').trim());
+      }
     } catch { /* storage indisponível */ }
     setSaveError('');
     setSaveSuccess(true);
@@ -112,11 +118,7 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
     const baseUrl = (ai.baseUrl || '').trim();
 
     if (provider === 'lucy') {
-      if (!key) {
-        setTestStatus('error');
-        setTestMessage('Chave de API ausente ou inválida. Vá em Configurações → IA.');
-        return;
-      }
+      // Chave fica no servidor (.env) — navegador não precisa enviar
       if (baseUrl && !isValidHttpUrl(baseUrl)) {
         setTestStatus('error');
         setTestMessage('URL precisa começar com http:// ou https://');
@@ -243,37 +245,14 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
                 />
                 <p className="text-[10px] text-slate-400 mt-1">URL da sua Lucy (padrão: {LUCY_DEFAULT_URL}).</p>
               </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1.5">
-                  <Key className="w-3.5 h-3.5 text-indigo-600" />
-                  <span>Chave do Hub (X-Client-API-Key)</span>
-                </label>
-                <div className="relative">
-                  <input
-                    type={showApiKey ? 'text' : 'password'}
-                    value={localSettings.ai?.apiKey || ''}
-                    onChange={(e) => setLocalSettings(prev => ({
-                      ...prev,
-                      ai: { ...(prev.ai || { provider: 'lucy', apiKey: '', model: '', baseUrl: LUCY_DEFAULT_URL }), apiKey: e.target.value },
-                    }))}
-                    placeholder="EVT-..."
-                    className="w-full p-2.5 pr-10 bg-slate-50 border border-slate-200 rounded-xl text-slate-800 font-mono text-[11px] focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowApiKey(!showApiKey)}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
-                  >
-                    {showApiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-                {(localSettings.ai?.apiKey || '').trim() ? (
-                  <p className="text-[10px] text-emerald-600 mt-1 font-semibold">✓ Chave configurada</p>
-                ) : (
-                  <p className="text-[10px] text-amber-600 mt-1 font-semibold">⚠ Sem chave — as respostas de IA estarão indisponíveis.</p>
-                )}
-                <p className="text-[10px] text-slate-400 mt-1">
-                  Cole a chave da sua provedora de IA. Ela fica salva somente neste navegador (localStorage) e é enviada a cada chamada no header X-Client-API-Key (Hub) ou Authorization (outras provedoras) e nunca vai para o bundle.
+              {/* Chave NÃO fica no navegador — fica no .env do servidor */}
+              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl">
+                <p className="text-[11px] text-emerald-800 font-semibold flex items-center gap-1.5">
+                  <Shield className="w-3.5 h-3.5" />
+                  ✓ Chave configurada no servidor — o navegador não armazena nem envia chave.
+                </p>
+                <p className="text-[10px] text-emerald-700/80 mt-1">
+                  A chave do Hub fica apenas no arquivo .env do servidor (LUCY_CLIENT_API_KEY). Ninguém consegue ler pelo navegador.
                 </p>
               </div>
             </div>

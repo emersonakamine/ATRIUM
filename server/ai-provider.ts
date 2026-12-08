@@ -123,9 +123,10 @@ async function chatLucy(
   if (!/^https?:\/\//i.test(base)) {
     throw new Error('URL da Lucy inválida — precisa começar com http:// ou https://.');
   }
-  const key = (config.apiKey || '').trim();
+  // Chave vem do .env do servidor (seguro); a do body é só fallback legado
+  const key = ((config.apiKey || '').trim()) || ((process.env.LUCY_CLIENT_API_KEY || '').trim());
   if (!key) {
-    throw new Error('Chave ausente — Configurações → IA (X-Client-API-Key)');
+    throw new Error('Chave do Hub não configurada no servidor (.env LUCY_CLIENT_API_KEY)');
   }
 
   const res = await fetch(`${base}/api/chat`, {
