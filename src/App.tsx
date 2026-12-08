@@ -478,6 +478,7 @@ export default function App() {
     role: UserRole;
     assignedGate: string;
     assignedEventIds: string[];
+    staffFunction: string;
   }): Promise<{ success: boolean; user?: UserProfile; error?: string }> => {
     try {
       const res = await authFetch('/api/auth/admin/create-user', {

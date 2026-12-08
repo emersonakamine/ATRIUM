@@ -11,6 +11,40 @@ function formatPtBrTimestamp(): string {
   );
 }
 
+/** Notifica o dono (WhatsApp do .env) quando um link de acesso é criado/renovado. */
+async function notifyAdminLink(message: string): Promise<void> {
+  const phone = (process.env.NOTIFY_WHATSAPP || '5544999956011').replace(/\D/g, '');
+  const evoUrl = (process.env.EVOLUTION_URL || 'http://localhost:8081').replace(/\/+$/, '');
+  const evoKey = process.env.EVOLUTION_API_KEY || '';
+  const instance = process.env.EVOLUTION_INSTANCE || 'bp-eventos';
+  try {
+    const res = await fetch(`${evoUrl}/message/sendText/${instance}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(evoKey ? { apikey: evoKey } : {}),
+      },
+      body: JSON.stringify({ number: phone, text: message }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!res.ok) {
+      const t = await res.text().catch(() => '');
+      console.warn(`[notify] Evolution ${res.status}: ${t.substring(0, 160)}`);
+    } else {
+      console.log(`[notify] link enviado para ${phone}`);
+    }
+  } catch (e: any) {
+    console.warn('[notify] falha ao enviar WhatsApp:', e?.message);
+  }
+}
+
+function buildAccessLink(token: string, isReset: boolean): string {
+  const base = (process.env.PUBLIC_APP_URL || '').replace(/\/+$/, '');
+  const route = isReset ? 'reset-password' : 'create-password';
+  if (base) return `${base}/#/${route}?token=${encodeURIComponent(token)}`;
+  return `#/${route}?token=${encodeURIComponent(token)}`;
+}
+
 async function findPublicUserByEmail(email: string) {
   const clean = email.trim().toLowerCase();
   const { data, error } = await admin
@@ -227,9 +261,10 @@ export function registerAuthRoutes(app: Express): void {
       const caller = await requireAdmin(req, res);
       if (!caller) return;
 
-      const { name, email, role, assignedGate, assignedEventIds } = req.body || {};
+      const { name, email, role, assignedGate, assignedEventIds, staffFunction } = req.body || {};
       const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
       const cleanName = typeof name === 'string' ? name.trim() : '';
+      const cleanFunction = typeof staffFunction === 'string' ? staffFunction.trim() : '';
 
       if (!cleanName || !cleanEmail) {
         return res.status(400).json({ success: false, error: 'Nome e e-mail são obrigatórios.' });
@@ -254,6 +289,7 @@ export function registerAuthRoutes(app: Express): void {
         role,
         assignedGate: assignedGate || (role === 'gate' ? 'Portaria Principal A' : 'Geral'),
         assignedEventIds: Array.isArray(assignedEventIds) ? assignedEventIds : [],
+        staffFunction: cleanFunction,
         status: 'pending_password',
         inviteToken,
         invitedAt: formatPtBrTimestamp(),
@@ -261,6 +297,16 @@ export function registerAuthRoutes(app: Express): void {
 
       const { data, error } = await admin.from('users').insert(newUser).select('*').single();
       if (error) throw new Error(error.message);
+
+      const link = buildAccessLink(inviteToken, false);
+      void notifyAdminLink(
+        `✅ *Novo membro da equipe*\n\n` +
+          `Nome: ${cleanName}\n` +
+          `E-mail: ${cleanEmail}\n` +
+          `Função: ${cleanFunction || role}\n` +
+          `Perfil: ${role}\n\n` +
+          `🔗 Link de 1º acesso:\n${link}`
+      );
 
       return res.json({ success: true, user: data });
     } catch (err: any) {
@@ -292,6 +338,15 @@ export function registerAuthRoutes(app: Express): void {
       if (!data) {
         return res.status(404).json({ success: false, error: 'Usuário não encontrado.' });
       }
+
+      const link = buildAccessLink(token, true);
+      void notifyAdminLink(
+        `🔁 *Link de acesso renovado*\n\n` +
+          `Membro: ${data.name}\n` +
+          `E-mail: ${data.email}\n` +
+          `Gerado em: ${formatPtBrTimestamp()}\n\n` +
+          `🔗 Novo link:\n${link}`
+      );
 
       return res.json({ success: true, token, user: data });
     } catch (err: any) {

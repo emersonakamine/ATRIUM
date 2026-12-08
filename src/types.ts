@@ -9,6 +9,7 @@ export interface UserProfile {
   avatarUrl?: string;
   assignedGate?: string;
   assignedEventIds?: string[];
+  staffFunction?: string;
   status: UserAccountStatus;
   password?: string;
   inviteToken?: string;
