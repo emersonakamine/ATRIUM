@@ -7,6 +7,7 @@ import { getMessageService } from './server/message-service';
 import { ChannelConfig } from './server/types';
 import { registerAuthRoutes } from './server/auth-routes';
 import { chatWithProvider, AiProviderConfig, AiChatMessage } from './server/ai-provider';
+import { admin } from './server/supabase';
 
 dotenv.config();
 
@@ -161,6 +162,189 @@ DIRETRIZES DE RESPOSTA:
     } catch (error: any) {
       console.error('/api/ai/chat error:', error?.message);
       res.status(502).json({ error: error.message || 'Erro ao consultar a IA' });
+    }
+  });
+
+  // 2.6 Webhook Evolution API — mensagens recebidas no WhatsApp → Lucy → resposta automática
+  // Configurado em: POST /webhook/set/bp-eventos → url = http://host.docker.internal:3002/api/webhook/whatsapp
+  const processedMsgIds = new Set<string>();
+  const MAX_PROCESSED_IDS = 500;
+
+  function extractWhatsAppText(message: any): string {
+    if (!message) return '';
+    if (typeof message.conversation === 'string') return message.conversation;
+    if (typeof message.extendedTextMessage?.text === 'string') return message.extendedTextMessage.text;
+    if (typeof message.imageMessage?.caption === 'string') return message.imageMessage.caption;
+    if (typeof message.videoMessage?.caption === 'string') return message.videoMessage.caption;
+    if (typeof message.buttonsResponseMessage?.selectedDisplayText === 'string') return message.buttonsResponseMessage.selectedDisplayText;
+    if (typeof message.listResponseMessage?.title === 'string') return message.listResponseMessage.title;
+    if (typeof message.templateButtonReplyMessage?.selectedDisplayText === 'string') return message.templateButtonReplyMessage.selectedDisplayText;
+    if (typeof message.ephemeralMessage?.message?.conversation === 'string') return message.ephemeralMessage.message.conversation;
+    if (typeof message.ephemeralMessage?.message?.extendedTextMessage?.text === 'string') return message.ephemeralMessage.message.extendedTextMessage.text;
+    return '';
+  }
+
+  function buildConciergeSystemPrompt(eventTitle: string, eventLocation: string, aiConfig: any): string {
+    return `
+Você é o Concierge Virtual e Assistente Oficial de IA do evento "${eventTitle || 'BP Eventos'}".
+Seu nome é "${aiConfig?.botName || 'Concierge BP'}".
+Seu tom de voz deve ser: ${aiConfig?.tone || 'formal_vip'}.
+
+BASE DE CONHECIMENTO DO EVENTO:
+- Localização & Espaço: ${eventLocation || ''}
+- Endereço Completo: ${aiConfig?.venueAddress || ''}
+- Link direto no Google Maps: ${aiConfig?.googleMapsUrl || ''}
+- Link no Waze: ${aiConfig?.wazeUrl || ''}
+- Traje / Dress Code: ${aiConfig?.dressCode || 'Esporte Fino'}
+- Estacionamento / Valet: ${aiConfig?.parkingInfo || 'Estacionamento conveniado no local.'}
+- Cronograma e Horários: ${aiConfig?.scheduleDetails || ''}
+- Benefícios VIP: ${aiConfig?.vipPerks || ''}
+- Alimentação & Bebidas: ${aiConfig?.foodAndDrinksInfo || ''}
+- Contato de Suporte / Emergência: ${aiConfig?.emergencyContact || ''}
+- Instruções Especiais / QR Code: ${aiConfig?.customKnowledgeBase || 'Apresente seu QR Code na tela do celular ao chegar na portaria.'}
+
+PERGUNTAS E RESPOSTAS FREQUENTES (FAQS):
+${(aiConfig?.faqs || [])
+  .map((f: any) => `P: ${f.question}\nR: ${f.answer}`)
+  .join('\n\n')}
+
+DIRETRIZES DE RESPOSTA:
+1. Responda em Português do Brasil com excelente cortesia, formatação limpa no estilo WhatsApp (use *negrito* para termos-chave e emojis amigáveis).
+2. Se o usuário perguntar onde fica, COMO CHEGAR, ou pedir localização, SEMPRE forneça o endereço completo e o link do Google Maps: ${aiConfig?.googleMapsUrl || ''}.
+3. Se o usuário perguntar sobre QR Code ou entrada, explique que basta abrir o link no celular e apresentar na portaria.
+4. Seja conciso, claro e objetivo. Nunca invente dados que não constem na base. Se não souber, oriente a procurar a recepção.
+5. Responda APENAS com a mensagem de resposta (não inclua "Concierge:" nem preâmbulos).
+`;
+  }
+
+  app.post('/api/webhook/whatsapp', async (req, res) => {
+    // Responde 200 imediatamente para a Evolution não reenviar
+    res.status(200).json({ received: true });
+
+    try {
+      const payload = req.body;
+      const event = payload?.event || payload?.eventName;
+      const data = payload?.data;
+
+      // Só mensagens recebidas (não status, não envios nossos)
+      if (event && event !== 'messages.upsert' && event !== 'MESSAGE_UPSERT') return;
+      if (!data) return;
+
+      const key = data.key || {};
+      const remoteJid: string = key.remoteJid || '';
+      const msgId: string = key.id || '';
+      const fromMe: boolean = !!key.fromMe;
+
+      if (fromMe) return; // não responder as próprias mensagens
+      if (!remoteJid || remoteJid.includes('@g.us') || remoteJid.includes('@broadcast')) return; // ignora grupos/status
+      if (msgId) {
+        if (processedMsgIds.has(msgId)) return;
+        processedMsgIds.add(msgId);
+        if (processedMsgIds.size > MAX_PROCESSED_IDS) {
+          const first = processedMsgIds.values().next().value;
+          if (first) processedMsgIds.delete(first);
+        }
+      }
+
+      const userMessage = extractWhatsAppText(data.message);
+      if (!userMessage || !userMessage.trim()) return;
+
+      const phone = remoteJid.split('@')[0].replace(/\D/g, '');
+      console.log(`[webhook] msg de ${phone}: ${userMessage.substring(0, 80)}`);
+
+      // 1) Achar convidado pelo telefone → evento
+      let eventId: string | null = null;
+      let guestName = '';
+      try {
+        const { data: guests } = await admin
+          .from('guests')
+          .select('id, name, "eventId"')
+          .or(`phone.eq.${phone},phone.eq.55${phone.slice(-11)}`)
+          .limit(1);
+        if (guests && guests.length > 0) {
+          eventId = guests[0].eventId;
+          guestName = guests[0].name || '';
+        }
+      } catch (e: any) {
+        console.warn('[webhook] lookup guest error:', e?.message);
+      }
+
+      // 2) Carregar evento com aiConfig
+      let eventRow: any = null;
+      try {
+        let q = admin.from('events').select('id, title, "aiConfig", "landingPageConfig"');
+        if (eventId) q = q.eq('id', eventId);
+        else q = q.not('aiConfig', 'is', null).limit(1);
+        const { data: rows } = await q;
+        eventRow = rows && rows.length > 0 ? rows[0] : null;
+      } catch (e: any) {
+        console.warn('[webhook] lookup event error:', e?.message);
+      }
+
+      if (!eventRow) {
+        console.warn('[webhook] nenhum evento com aiConfig encontrado');
+        return;
+      }
+
+      const aiConfig = eventRow.aiConfig || {};
+      if (aiConfig.enabled === false) return;
+
+      const eventTitle = eventRow.title || 'BP Eventos';
+      const eventLocation =
+        eventRow.landingPageConfig?.venueName ||
+        aiConfig.venueAddress ||
+        '';
+
+      // 3) Chamar a IA (Lucy por padrão; .env LUCY_CLIENT_API_KEY)
+      const systemPrompt = buildConciergeSystemPrompt(eventTitle, eventLocation, aiConfig);
+      const provider = (process.env.AI_PROVIDER as AiProviderConfig['provider']) || 'lucy';
+      const config: AiProviderConfig = {
+        provider,
+        baseUrl: process.env.LUCY_API_URL || 'http://localhost:8080',
+        model: process.env.AI_MODEL || '',
+      };
+
+      const messages: AiChatMessage[] = [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: guestName ? `${guestName}: ${userMessage}` : userMessage },
+      ];
+
+      let reply: string;
+      try {
+        reply = await chatWithProvider(config, messages, { temperature: 0.4, maxTokens: 600 });
+      } catch (aiErr: any) {
+        console.error('[webhook] IA error:', aiErr?.message);
+        reply = aiConfig.fallbackMessage || 'Olá! No momento não consegui processar sua dúvida. Por favor, tente novamente em instantes ou procure a recepção do evento.';
+      }
+
+      if (!reply || !reply.trim()) return;
+
+      // 4) Responder via Evolution API
+      const evoUrl = (process.env.EVOLUTION_URL || 'http://localhost:8081').replace(/\/+$/, '');
+      const evoKey = process.env.EVOLUTION_API_KEY || '';
+      const evoInstance = process.env.EVOLUTION_INSTANCE || 'bp-eventos';
+
+      const sendRes = await fetch(`${evoUrl}/message/sendText/${evoInstance}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(evoKey ? { apikey: evoKey } : {}),
+        },
+        body: JSON.stringify({
+          number: phone,
+          text: reply,
+        }),
+        signal: AbortSignal.timeout(30_000),
+      });
+
+      if (!sendRes.ok) {
+        const t = await sendRes.text().catch(() => '');
+        console.error(`[webhook] sendText failed ${sendRes.status}: ${t.substring(0, 200)}`);
+      } else {
+        console.log(`[webhook] resposta enviada para ${phone}`);
+      }
+    } catch (err: any) {
+      console.error('[webhook] error:', err?.message);
     }
   });
 

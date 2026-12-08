@@ -121,7 +121,7 @@ export const INITIAL_EVENTS: EventData[] = [
       dressCode: 'Esporte Fino / Business Casual (Sem gravata obrigatória).',
       allowRsvp: true,
       rsvpDeadline: 'Confirmação solicitada até 17 de agosto de 2026',
-      contactWhatsapp: '5511999995601',
+      contactWhatsapp: '554491794751',
       importantNotices: [
         'Apresente o QR Code no seu smartphone na chegada.',
         'Crachás e kits serão entregues na bancada de credenciamento.',
@@ -139,7 +139,7 @@ export const INITIAL_EVENTS: EventData[] = [
       parkingInfo: 'Estacionamento terceirizado no local com serviço de valet na entrada principal (R$ 45,00 período).',
       vipPerks: 'Credencial VIP dá acesso ao mezanino executivo e sala de reuniões reservada.',
       foodAndDrinksInfo: 'Welcome coffee das 14h às 15h e coquetel volante com opções vegetarianas a partir das 18h.',
-      emergencyContact: 'Suporte no local: (11) 99999-5601 ou na bancada de atendimento.',
+      emergencyContact: 'Suporte no local: whatsapp da produção ou na bancada de atendimento.',
       customKnowledgeBase: 'Apresente o QR Code no celular na entrada. Não é necessário imprimir nada.',
       welcomeMessage: 'Olá! Sou a assistente virtual oficial do MDS|FLC|BP30. Como posso te ajudar com o evento hoje?',
       fallbackMessage: 'Desculpe, não encontrei essa informação específica. Por favor, procure nossa equipe na recepção.',

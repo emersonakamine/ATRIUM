@@ -422,7 +422,7 @@ ${config.faqs.map(f => `- P: ${f.question}\n  R: ${f.answer}`).join('\n')}` : ''
           }`}
         >
           <Radio className="w-4 h-4" />
-          <span>3. Integração Automática (Z-API Webhook)</span>
+          <span>3. Integração Automática (WhatsApp → IA)</span>
         </button>
       </div>
 
@@ -880,16 +880,16 @@ ${config.faqs.map(f => `- P: ${f.question}\n  R: ${f.answer}`).join('\n')}` : ''
         </div>
       )}
 
-      {/* TAB 3: Z-API WEBHOOK GUIDE */}
+      {/* TAB 3: EVOLUTION WEBHOOK GUIDE */}
       {activeSubTab === 'webhook' && (
         <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-xs space-y-6">
           <div className="pb-4 border-b border-slate-100">
             <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
               <Radio className="w-5 h-5 text-purple-600" />
-              <span>Como Conectar ao WhatsApp via Z-API (Webhook)</span>
+              <span>Como Conectar ao WhatsApp via Evolution API (Webhook)</span>
             </h2>
             <p className="text-xs text-slate-500 mt-1">
-              Siga os passos abaixo para que as mensagens enviadas pelos convidados no WhatsApp sejam respondidas automaticamente pela IA do GuestGate QR.
+              Quando o convidado manda mensagem no WhatsApp da instância <code className="text-purple-600 bg-purple-50 px-1 rounded">bp-eventos</code>, o backend recebe, consulta a IA e responde automaticamente.
             </p>
           </div>
 
@@ -899,9 +899,9 @@ ${config.faqs.map(f => `- P: ${f.question}\n  R: ${f.answer}`).join('\n')}` : ''
               <div className="w-7 h-7 rounded-full bg-purple-600 text-white font-black text-xs flex items-center justify-center">
                 1
               </div>
-              <h3 className="font-bold text-xs text-slate-900">Acesse sua Instância Z-API</h3>
+              <h3 className="font-bold text-xs text-slate-900">Instância conectada</h3>
               <p className="text-xs text-slate-600">
-                No painel da Z-API (<code className="text-purple-600 bg-purple-50 px-1 py-0.5 rounded">app.z-api.io</code>), clique na sua instância conectada e selecione a aba <strong>"Webhooks e configurações gerais"</strong>.
+                A instância <strong>bp-eventos</strong> já está logada no WhatsApp (número da produção). O webhook já foi configurado para o servidor.
               </p>
             </div>
 
@@ -910,9 +910,9 @@ ${config.faqs.map(f => `- P: ${f.question}\n  R: ${f.answer}`).join('\n')}` : ''
               <div className="w-7 h-7 rounded-full bg-purple-600 text-white font-black text-xs flex items-center justify-center">
                 2
               </div>
-              <h3 className="font-bold text-xs text-slate-900">Cole no campo "Ao receber"</h3>
+              <h3 className="font-bold text-xs text-slate-900">Webhook ativo</h3>
               <p className="text-xs text-slate-600">
-                Procure a seção <strong>CONFIGURE WEBHOOKS</strong> e cole a URL do seu GuestGate no campo <strong>"Ao receber"</strong> (conforme imagem da Z-API).
+                Evento <code className="text-purple-600 bg-purple-50 px-1 rounded">MESSAGES_UPSERT</code> aponta para <code className="text-purple-600 bg-purple-50 px-1 rounded break-all">/api/webhook/whatsapp</code> no servidor. Verifique em <strong>Configurações → Canais</strong>.
               </p>
             </div>
 
@@ -923,7 +923,7 @@ ${config.faqs.map(f => `- P: ${f.question}\n  R: ${f.answer}`).join('\n')}` : ''
               </div>
               <h3 className="font-bold text-xs text-slate-900">Respostas em Tempo Real</h3>
               <p className="text-xs text-slate-600">
-                Pronto! Quando o convidado perguntar pelo WhatsApp <em>"Onde fica o local?"</em>, o webhook aciona a IA e responde com o endereço e o link do Google Maps!
+                Pronto! Quando o convidado perguntar <em>"Onde fica o local?"</em>, a IA responde com o endereço e o Google Maps direto no WhatsApp.
               </p>
             </div>
           </div>
@@ -931,7 +931,7 @@ ${config.faqs.map(f => `- P: ${f.question}\n  R: ${f.answer}`).join('\n')}` : ''
           {/* Webhook URL Box */}
           <div className="p-4 rounded-xl bg-purple-50/60 border border-purple-200 space-y-2">
             <label className="block text-xs font-bold text-purple-900">
-              Sua URL de Webhook do GuestGate QR (Copie e cole no campo "Ao receber" da Z-API):
+              Endpoint do backend (recebe as mensagens do WhatsApp):
             </label>
             <div className="flex items-center gap-2">
               <input
@@ -958,6 +958,9 @@ ${config.faqs.map(f => `- P: ${f.question}\n  R: ${f.answer}`).join('\n')}` : ''
                 )}
               </button>
             </div>
+            <p className="text-xs text-purple-800/70">
+              Configurado automaticamente na Evolution API. Número do WhatsApp da produção: <strong>55 44 9179-4751</strong>.
+            </p>
           </div>
         </div>
       )}
