@@ -671,6 +671,69 @@ DIRETRIZES DE RESPOSTA:
     }
   });
 
+  // Status + QR da instância Evolution (para reconectar o WhatsApp pelo app)
+  const evoBase = () => (process.env.EVOLUTION_URL || 'http://localhost:8081').replace(/\/+$/, '');
+  const evoHeaders = () => ({
+    apikey: process.env.EVOLUTION_API_KEY || '',
+    'Content-Type': 'application/json',
+  });
+
+  app.get('/api/whatsapp/status', async (_req, res) => {
+    try {
+      const instance = process.env.EVOLUTION_INSTANCE || 'bp-eventos';
+      const r = await fetch(`${evoBase()}/instance/connectionState/${instance}`, {
+        headers: evoHeaders(),
+        signal: AbortSignal.timeout(10_000),
+      });
+      const data = await r.json().catch(() => ({}));
+      const state = data?.instance?.state || data?.state || 'unknown';
+      res.json({ success: true, state, open: state === 'open' });
+    } catch (err: any) {
+      res.json({ success: false, state: 'disconnected', open: false, error: err.message });
+    }
+  });
+
+  app.post('/api/whatsapp/qr', async (_req, res) => {
+    try {
+      const instance = process.env.EVOLUTION_INSTANCE || 'bp-eventos';
+
+      const st = await fetch(`${evoBase()}/instance/connectionState/${instance}`, {
+        headers: evoHeaders(),
+        signal: AbortSignal.timeout(8_000),
+      }).then((r) => r.json()).catch(() => ({}));
+      const state = st?.instance?.state || 'unknown';
+
+      // Reconexão (troca de aparelho): desconecta a sessão antiga e gera QR novo
+      if (state === 'open' || state === 'connecting') {
+        await fetch(`${evoBase()}/instance/logout/${instance}`, {
+          method: 'DELETE',
+          headers: evoHeaders(),
+          signal: AbortSignal.timeout(10_000),
+        }).catch(() => null);
+        // espera a sessão cair
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+
+      const r = await fetch(`${evoBase()}/instance/connect/${instance}`, {
+        method: 'POST',
+        headers: evoHeaders(),
+        signal: AbortSignal.timeout(20_000),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) {
+        return res.status(502).json({ success: false, error: data?.message || `Evolution ${r.status}` });
+      }
+      let qr = data.base64 || '';
+      if (qr && qr.startsWith('data:')) qr = qr.split(',').slice(1).join(',');
+      if (!qr) {
+        return res.status(502).json({ success: false, error: 'A Evolution não retornou QR. Tente de novo em instantes.' });
+      }
+      res.json({ success: true, open: false, qrBase64: qr, pairingCode: data.pairingCode || null });
+    } catch (err: any) {
+      res.status(502).json({ success: false, error: err.message || 'Falha ao gerar QR da Evolution.' });
+    }
+  });
+
   app.post('/api/channels/config', (req, res) => {
     try {
       const service = getMessageService();

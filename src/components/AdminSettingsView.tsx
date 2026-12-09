@@ -1,6 +1,7 @@
 import React from 'react';
 import { AppSettings, AiProvider, AiProviderConfig } from '../types';
 import { aiChat, aiProviderLabel } from '../services/aiChat';
+import { apiFetch } from '../services/api';
 import { LUCY_DEFAULT_URL, HUB_KEY_STORAGE, isValidHttpUrl, resetProviderFields } from '../utils/aiProviderFields';
 import { 
   Settings, 
@@ -15,7 +16,11 @@ import {
   MessageSquare,
   Zap,
   Link,
-  Shield
+  Shield,
+  QrCode,
+  RefreshCw,
+  Wifi,
+  WifiOff
 } from 'lucide-react';
 
 interface AdminSettingsViewProps {
@@ -41,6 +46,143 @@ const PROVIDER_MODELS: Record<string, string[]> = {
   openai: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini'],
   custom: [],
   lucy: [],
+};
+
+/** Card WhatsApp: status da instância Evolution + botão pra gerar QR de conexão */
+const WhatsAppQrCard: React.FC = () => {
+  const [state, setState] = React.useState<string>('checking');
+  const [qr, setQr] = React.useState<string | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState('');
+  const [countdown, setCountdown] = React.useState(0);
+
+  const checkStatus = React.useCallback(async () => {
+    try {
+      const r = await apiFetch('/api/whatsapp/status');
+      const body = await r.json().catch(() => ({}));
+      setState(body.state || 'unknown');
+      if (body.open) setQr(null);
+    } catch {
+      setState('disconnected');
+    }
+  }, []);
+
+  React.useEffect(() => { checkStatus(); }, [checkStatus]);
+
+  // QR expira em ~20s — faz contagem regressiva
+  React.useEffect(() => {
+    if (!qr || countdown <= 0) return;
+    const t = setTimeout(() => setCountdown((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [qr, countdown]);
+
+  const generateQr = async () => {
+    if (isOpen && !confirm('Vai desconectar o WhatsApp atual pra gerar um QR novo (troca de aparelho). Continuar?')) return;
+    setBusy(true);
+    setError('');
+    setQr(null);
+    try {
+      const r = await apiFetch('/api/whatsapp/qr', { method: 'POST' });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok || !body.success) {
+        setError(body.error || 'Não foi possível gerar o QR. Tente de novo.');
+        checkStatus();
+      } else if (body.qrBase64) {
+        setQr(body.qrBase64);
+        setCountdown(20);
+        setState('connecting');
+      } else {
+        setError('A Evolution não retornou QR. Tente de novo em instantes.');
+      }
+    } catch (e: any) {
+      setError(e?.message || 'Falha de comunicação com o servidor.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const isOpen = state === 'open';
+
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+      <div className="p-5 bg-gradient-to-r from-emerald-50 to-teal-50">
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-2">
+            <Zap className="w-5 h-5 text-emerald-600" />
+            <h3 className="text-sm font-bold text-slate-900">WhatsApp (Evolution)</h3>
+            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+              isOpen
+                ? 'bg-emerald-100 text-emerald-700 border-emerald-200'
+                : state === 'checking'
+                ? 'bg-slate-100 text-slate-500 border-slate-200'
+                : 'bg-amber-100 text-amber-700 border-amber-200'
+            }`}>
+              {isOpen ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
+              <span>{isOpen ? 'Conectado' : state === 'checking' ? 'Verificando…' : 'Desconectado'}</span>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={generateQr}
+            disabled={busy}
+            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors shadow-xs"
+          >
+            {busy ? (
+              <>
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                <span>Gerando…</span>
+              </>
+            ) : (
+              <>
+                <QrCode className="w-3.5 h-3.5" />
+                <span>{isOpen ? 'Reconectar / Novo QR' : 'Gerar QR Code'}</span>
+              </>
+            )}
+          </button>
+        </div>
+        <p className="text-[11px] text-slate-500 mt-1.5">
+          Trocou de celular? Gere o QR e escaneie com <strong>WhatsApp → Aparelhos conectados → Conectar aparelho</strong>.
+          Convites e respostas do concierge usam esta conexão.
+        </p>
+      </div>
+
+      {error && (
+        <div className="px-5 py-2.5 bg-red-50 border-t border-red-100 text-[11px] font-semibold text-red-600 flex items-center gap-1.5">
+          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {qr && (
+        <div className="p-5 border-t border-slate-100 flex flex-col items-center gap-3">
+          <div className="bg-white p-3 rounded-2xl border-2 border-slate-200 shadow-sm">
+            <img src={`data:image/png;base64,${qr}`} alt="QR Code WhatsApp" className="w-56 h-56" />
+          </div>
+          <div className="text-center space-y-1">
+            <p className="text-xs font-bold text-slate-800">
+              Escaneie no seu celular: WhatsApp → Aparelhos conectados → Conectar aparelho
+            </p>
+            <p className="text-[11px] text-slate-500">
+              {countdown > 0 ? (
+                <span className="text-amber-600 font-semibold">QR expira em {countdown}s — escaneie agora</span>
+              ) : (
+                <span className="text-red-500 font-semibold">QR expirou — gere outro</span>
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={generateQr}
+            disabled={busy}
+            className="text-[11px] font-bold text-emerald-700 hover:text-emerald-800 flex items-center gap-1 cursor-pointer"
+          >
+            <RefreshCw className="w-3 h-3" />
+            <span>Gerar novo QR</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
 };
 
 export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
@@ -445,18 +587,8 @@ export const AdminSettingsView: React.FC<AdminSettingsViewProps> = ({
         </div>
       </div>
 
-      {/* WhatsApp — aponta para o que funciona (Evolution na Central de Disparo) */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-        <div className="p-5 bg-gradient-to-r from-emerald-50 to-teal-50">
-          <div className="flex items-center gap-2">
-            <Zap className="w-5 h-5 text-emerald-600" />
-            <h3 className="text-sm font-bold text-slate-900">WhatsApp</h3>
-          </div>
-          <p className="text-[11px] text-slate-500 mt-1">
-            Envio de convites pela <strong>Central de Disparo</strong> (Evolution API, já configurada no servidor). Lá você escolhe App Desktop, WhatsApp Web ou API Automática (lote).
-          </p>
-        </div>
-      </div>
+      {/* WhatsApp — status + QR de conexão (Evolution) */}
+      <WhatsAppQrCard />
 
       {/* Save Button */}
       <div className="flex flex-col items-end gap-2">
