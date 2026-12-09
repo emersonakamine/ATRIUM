@@ -13,3 +13,6 @@ graphify-out/
 # QR codes WhatsApp (nunca versionar)
 qr-bp*.png
 supabase/qr-*.png
+
+# QR temporario de conexao WhatsApp
+qr-whatsapp.png
