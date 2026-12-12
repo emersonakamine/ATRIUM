@@ -1553,7 +1553,7 @@ export default function App() {
           setEditingEvent(null);
         }}
         onSaveEvent={handleSaveEvent}
-        initialData={editingEvent || undefined}
+        editingEvent={editingEvent}
       />
 
       {/* Mass Import Modal */}
