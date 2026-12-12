@@ -1387,17 +1387,17 @@ export default function App() {
               event={currentEvent}
               categories={currentEventCategories}
               sampleGuest={currentEventGuests[0] || guests[0]}
-              onSaveLandingConfig={(updatedConfig: EventLandingPageConfig) => {
+              onSaveLandingConfig={async (updatedConfig: EventLandingPageConfig) => {
                 const updatedEvent: EventData = { 
                   ...currentEvent, 
                   landingPageConfig: updatedConfig 
                 };
                 setEvents(events.map(e => e.id === currentEvent.id ? updatedEvent : e));
-                try {
-                  safeSetDoc('events', updatedEvent.id, updatedEvent, { merge: true });
-                } catch (err) {
-                  console.error('Error saving event landing config in Supabase:', err);
+                const res = await safeSetDoc('events', updatedEvent.id, updatedEvent, { merge: true });
+                if (!res.success) {
+                  console.error('Error saving event landing config in Supabase:', res.error);
                 }
+                return res.success;
               }}
               onOpenPublicLanding={(guestId) => {
                 const targetGuest = guestId ? guests.find(g => g.id === guestId) : (currentEventGuests[0] || guests[0]);

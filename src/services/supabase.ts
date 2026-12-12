@@ -14,8 +14,14 @@ export const supabaseAnonKey =
   import.meta.env.VITE_SUPABASE_ANON_KEY ??
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNweXFjeHBidGJqY3JrY3RxZmJ5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM1NDIxMTcsImV4cCI6MjEwOTExODExN30.ppUPtGPz3jm2qtmvC2r9kyB7E5_jQlsBUOSKhwfG05s';
 
+// PostgREST não envia Cache-Control/ETag — sem isso o navegador serve GETs do
+// disco cache com dado velho (revertia edições ao recarregar a página).
+const noCacheFetch: typeof fetch = (input, init) =>
+  fetch(input, { ...init, cache: 'no-store' });
+
 export const supabase: SupabaseClient = createClient(supabaseUrl, supabaseAnonKey, {
   auth: { persistSession: true, autoRefreshToken: true },
+  global: { fetch: noCacheFetch },
 });
 
 const TABLES: Record<string, string> = {

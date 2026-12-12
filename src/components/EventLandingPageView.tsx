@@ -39,7 +39,7 @@ interface EventLandingPageViewProps {
   event: EventData;
   categories: TicketCategory[];
   sampleGuest?: Guest;
-  onSaveLandingConfig: (updatedConfig: EventLandingPageConfig) => void;
+  onSaveLandingConfig: (updatedConfig: EventLandingPageConfig) => Promise<boolean>;
   onOpenPublicLanding: (guestId?: string) => void;
   onLogAudit: (action: AuditActionType, details: string, guestId?: string, guestName?: string, severity?: 'info' | 'success' | 'warning' | 'error') => void;
 }
@@ -56,6 +56,7 @@ export const EventLandingPageView: React.FC<EventLandingPageViewProps> = ({
   const [previewDevice, setPreviewDevice] = React.useState<'mobile' | 'desktop'>('mobile');
   const [copiedLink, setCopiedLink] = React.useState(false);
   const [saveSuccess, setSaveSuccess] = React.useState(false);
+  const [saveError, setSaveError] = React.useState(false);
 
   // Initial config with smart defaults based on event data
   const initialConfig: EventLandingPageConfig = React.useMemo(() => {
@@ -118,11 +119,18 @@ export const EventLandingPageView: React.FC<EventLandingPageViewProps> = ({
     setConfig(prev => ({ ...prev, [key]: value }));
   };
 
-  const handleSave = () => {
-    onSaveLandingConfig(config);
-    setSaveSuccess(true);
-    setTimeout(() => setSaveSuccess(false), 2500);
-    onLogAudit('guest_updated', `Configurações da Landing Page do evento "${event.title}" foram salvas`, undefined, undefined, 'success');
+  const handleSave = async () => {
+    setSaveError(false);
+    const ok = await onSaveLandingConfig(config);
+    if (ok) {
+      setSaveSuccess(true);
+      setTimeout(() => setSaveSuccess(false), 2500);
+      onLogAudit('guest_updated', `Configurações da Landing Page do evento "${event.title}" foram salvas`, undefined, undefined, 'success');
+    } else {
+      setSaveError(true);
+      setTimeout(() => setSaveError(false), 4000);
+      onLogAudit('guest_updated', `Falha ao salvar as configurações da Landing Page do evento "${event.title}"`, undefined, undefined, 'error');
+    }
   };
 
   // Schedule list helpers
@@ -220,10 +228,10 @@ export const EventLandingPageView: React.FC<EventLandingPageViewProps> = ({
           <button
             type="button"
             onClick={handleSave}
-            className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs flex items-center gap-2 transition-all cursor-pointer shadow-md shadow-blue-500/20"
+            className={`px-4 py-2.5 ${saveError ? 'bg-red-600 hover:bg-red-700' : 'bg-blue-600 hover:bg-blue-700'} text-white font-bold rounded-xl text-xs flex items-center gap-2 transition-all cursor-pointer shadow-md ${saveError ? 'shadow-red-500/20' : 'shadow-blue-500/20'}`}
           >
             <Save className="w-4 h-4" />
-            <span>{saveSuccess ? 'Salvo com Sucesso!' : 'Salvar Alterações'}</span>
+            <span>{saveSuccess ? 'Salvo com Sucesso!' : saveError ? 'Erro ao Salvar!' : 'Salvar Alterações'}</span>
           </button>
         </div>
       </div>

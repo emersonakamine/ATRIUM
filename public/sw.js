@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bp-eventos-v1';
+const CACHE_NAME = 'bp-eventos-v2';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -21,7 +21,11 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
+  const url = new URL(event.request.url);
   if (event.request.method !== 'GET') return;
+  // API cross-origin (Supabase etc.) sempre direto — cache-first aqui guardava
+  // dados velhos e revertia edições ao recarregar a página.
+  if (url.origin !== self.location.origin) return;
 
   event.respondWith(
     caches.match(event.request).then((cached) => {
