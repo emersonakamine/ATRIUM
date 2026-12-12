@@ -135,7 +135,7 @@ async function chatLucy(
       'Content-Type': 'application/json',
       'X-Client-API-Key': key,
     },
-    body: JSON.stringify({ message: buildLucyMessage(messages) }),
+    body: JSON.stringify({ message: buildLucyMessage(messages), session: 'ctrleventos' }),
     signal: AbortSignal.timeout(120_000),
   });
 
