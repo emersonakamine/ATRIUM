@@ -98,7 +98,7 @@ export const EventLandingPageView: React.FC<EventLandingPageViewProps> = ({
       // RSVP
       allowRsvp: event.landingPageConfig?.allowRsvp ?? true,
       rsvpDeadline: event.landingPageConfig?.rsvpDeadline || event.startDate || 'Até 48h antes do evento',
-      contactWhatsapp: event.landingPageConfig?.contactWhatsapp || '5541999999999',
+      contactWhatsapp: event.landingPageConfig?.contactWhatsapp || '554491794751',
       importantNotices: event.landingPageConfig?.importantNotices || [
         'O QR Code é pessoal e intransferível. Tenha-o na tela do celular ao chegar.',
         'Haverá serviço de valet gratuito na entrada principal.',
@@ -781,7 +781,7 @@ export const EventLandingPageView: React.FC<EventLandingPageViewProps> = ({
                       type="text"
                       value={config.contactWhatsapp || ''}
                       onChange={(e) => handleUpdateField('contactWhatsapp', e.target.value)}
-                      placeholder="Ex: 5541999999999"
+                      placeholder="Ex: 554491794751"
                       className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono focus:bg-white focus:border-blue-500 focus:outline-hidden"
                     />
                   </div>

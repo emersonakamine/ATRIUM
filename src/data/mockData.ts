@@ -229,7 +229,7 @@ export const INITIAL_EVENTS: EventData[] = [
       dressCode: 'Black Tie / Passeio Completo (Smoking ou Terno Escuro / Vestido Longo ou Midi Fino).',
       allowRsvp: true,
       rsvpDeadline: 'Favor confirmar sua presença até 10 de novembro de 2026',
-      contactWhatsapp: '5521998881122',
+      contactWhatsapp: '554491794751',
       importantNotices: [
         'Este convite com QR Code é estritamente pessoal e indispensável para liberação na portaria.',
         'Haverá serviço de valet gratuito na porta do hotel.',

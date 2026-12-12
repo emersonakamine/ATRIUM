@@ -111,7 +111,7 @@ export const PublicInviteView: React.FC<PublicInviteViewProps> = ({
     dressCode: 'Passeio Completo / Gala (Traje Social Fino).',
     allowRsvp: true,
     rsvpDeadline: event.startDate || 'Até 48h antes do evento',
-    contactWhatsapp: '5541999999999',
+    contactWhatsapp: '554491794751',
     importantNotices: [
       'O QR Code é pessoal e intransferível. Tenha-o na tela do celular ao chegar.',
       'Haverá serviço de valet gratuito na entrada principal.',
