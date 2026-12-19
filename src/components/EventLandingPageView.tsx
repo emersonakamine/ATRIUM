@@ -44,6 +44,48 @@ interface EventLandingPageViewProps {
   onLogAudit: (action: AuditActionType, details: string, guestId?: string, guestName?: string, severity?: 'info' | 'success' | 'warning' | 'error') => void;
 }
 
+// Sugestões de título para o cronograma — nem todo evento é janta
+// (pode ser almoço, encontro, palestra, coffee break...). O campo continua
+// aceitando texto livre; as opções aparecem como sugestão.
+const SCHEDULE_TITLE_PRESETS = [
+  'Abertura das Portas & Welcome Drink',
+  'Recepção & Credenciamento',
+  'Chegada ao Local',
+  'Cerimônia Oficial & Discursos',
+  'Início das Atividades',
+  'Palestra / Apresentação',
+  'Almoço',
+  'Jantar Gastronômico & Lounge',
+  'Coffee Break / Lanche',
+  'Brinde & Toast',
+  'Encerramento do Evento',
+  'Networking / Tempo Livre',
+  'Sorteio & Presentes',
+  'Foto Oficial',
+];
+
+// Rascunho local (sessionStorage): o que o organizador digitou mas ainda não
+// salvou sobrevive a troca de aba / clique fora da página.
+function loadLandingDraft(id: string): EventLandingPageConfig | null {
+  try {
+    const raw = sessionStorage.getItem(`landing_draft_${id}`);
+    if (raw) return JSON.parse(raw) as EventLandingPageConfig;
+  } catch {}
+  return null;
+}
+
+const LANDING_TABS = ['schedule', 'menu', 'location', 'general', 'rsvp'] as const;
+type LandingTab = (typeof LANDING_TABS)[number];
+
+// Aba ativa também sobrevive à troca de aba/página
+function loadLandingTab(id: string): LandingTab {
+  try {
+    const saved = sessionStorage.getItem(`landing_tab_${id}`);
+    if (saved && (LANDING_TABS as readonly string[]).includes(saved)) return saved as LandingTab;
+  } catch {}
+  return 'schedule';
+}
+
 export const EventLandingPageView: React.FC<EventLandingPageViewProps> = ({
   event,
   categories,
@@ -52,7 +94,7 @@ export const EventLandingPageView: React.FC<EventLandingPageViewProps> = ({
   onOpenPublicLanding,
   onLogAudit,
 }) => {
-  const [activeTab, setActiveTab] = React.useState<'schedule' | 'menu' | 'location' | 'general' | 'rsvp'>('schedule');
+  const [activeTab, setActiveTab] = React.useState<LandingTab>(() => loadLandingTab(event.id));
   const [previewDevice, setPreviewDevice] = React.useState<'mobile' | 'desktop'>('mobile');
   const [copiedLink, setCopiedLink] = React.useState(false);
   const [saveSuccess, setSaveSuccess] = React.useState(false);
@@ -71,10 +113,10 @@ export const EventLandingPageView: React.FC<EventLandingPageViewProps> = ({
       startTime: event.landingPageConfig?.startTime || '20h30',
       endTime: event.landingPageConfig?.endTime || event.endTime || '02h00',
       scheduleItems: event.landingPageConfig?.scheduleItems || [
-        { id: '1', time: '19h30', title: 'Abertura das Portas & Welcome Drink', description: 'Recepção dos convidados, coquetel de boas-vindas e credenciamento ágil com QR Code.' },
-        { id: '2', time: '20h30', title: 'Cerimônia Oficial & Discursos', description: 'Apresentação institucional, homenagens e homenageados especiais da noite.' },
-        { id: '3', time: '21h30', title: 'Jantar Gastronômico & Lounge', description: 'Serviço do menu requintado assinado pelo chef e apresentações musicais.' },
-        { id: '4', time: '02h00', title: 'Encerramento do Evento', description: 'Café de despedida e serviço de valet.' },
+        { id: '1', time: '19h30', title: 'Recepção & Credenciamento', description: 'Chegada dos convidados, credenciamento com QR Code e acolhimento.' },
+        { id: '2', time: '20h30', title: 'Início das Atividades', description: 'Abertura oficial, boas-vindas e início da programação.' },
+        { id: '3', time: '21h30', title: 'Programação Principal', description: 'Momento central do evento (almoço, jantar, apresentação ou encontro).' },
+        { id: '4', time: '02h00', title: 'Encerramento', description: 'Agradecimentos, despedida e orientações finais.' },
       ],
       
       // Cardápio
@@ -108,12 +150,38 @@ export const EventLandingPageView: React.FC<EventLandingPageViewProps> = ({
     };
   }, [event]);
 
-  const [config, setConfig] = React.useState<EventLandingPageConfig>(initialConfig);
+  const [config, setConfig] = React.useState<EventLandingPageConfig>(
+    () => loadLandingDraft(event.id) ?? initialConfig
+  );
 
-  // Sync if event changes
+  // Persiste aba ativa e rascunho não salvo (sobrevive a sair e voltar)
   React.useEffect(() => {
-    setConfig(initialConfig);
-  }, [initialConfig]);
+    try {
+      sessionStorage.setItem(`landing_tab_${event.id}`, activeTab);
+    } catch {}
+  }, [activeTab, event.id]);
+
+  React.useEffect(() => {
+    try {
+      const key = `landing_draft_${event.id}`;
+      if (JSON.stringify(config) === JSON.stringify(initialConfig)) {
+        sessionStorage.removeItem(key);
+      } else {
+        sessionStorage.setItem(key, JSON.stringify(config));
+      }
+    } catch {}
+  }, [config, initialConfig, event.id]);
+
+  // Ressincroniza APENAS quando o evento muda de fato (troca pelo seletor do topo).
+  // Antes ressincronizava a cada nova referência do objeto (realtime, fetchAll,
+  // refresh de token) e APAGAVA o que o organizador ainda não tinha salvo.
+  const eventIdRef = React.useRef(event.id);
+  React.useEffect(() => {
+    if (eventIdRef.current === event.id) return;
+    eventIdRef.current = event.id;
+    setConfig(loadLandingDraft(event.id) ?? initialConfig);
+    setActiveTab(loadLandingTab(event.id));
+  }, [event.id, initialConfig]);
 
   const handleUpdateField = <K extends keyof EventLandingPageConfig>(key: K, value: EventLandingPageConfig[K]) => {
     setConfig(prev => ({ ...prev, [key]: value }));
@@ -411,6 +479,11 @@ export const EventLandingPageView: React.FC<EventLandingPageViewProps> = ({
                 </div>
 
                 <div className="space-y-3">
+                  <datalist id="schedule-title-options">
+                    {SCHEDULE_TITLE_PRESETS.map((t) => (
+                      <option key={t} value={t} />
+                    ))}
+                  </datalist>
                   {(config.scheduleItems || []).map((item, index) => (
                     <div key={item.id} className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 space-y-2">
                       <div className="flex items-center gap-2">
@@ -426,9 +499,10 @@ export const EventLandingPageView: React.FC<EventLandingPageViewProps> = ({
                         />
                         <input
                           type="text"
+                          list="schedule-title-options"
                           value={item.title}
                           onChange={(e) => handleUpdateScheduleItem(item.id, { title: e.target.value })}
-                          placeholder="Título do Momento (ex: Abertura das Portas)"
+                          placeholder="Título do Momento (ex: Almoço, Jantar, Encontro...)"
                           className="flex-1 px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-bold focus:border-blue-500 focus:outline-hidden"
                         />
                         <button
