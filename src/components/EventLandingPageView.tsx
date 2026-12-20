@@ -64,11 +64,11 @@ const SCHEDULE_TITLE_PRESETS = [
   'Foto Oficial',
 ];
 
-// Rascunho local (sessionStorage): o que o organizador digitou mas ainda não
-// salvou sobrevive a troca de aba / clique fora da página.
+// Rascunho local (localStorage): o que o organizador digitou mas ainda não
+// salvou sobrevive a troca de aba, clique fora da página e até fechar o navegador.
 function loadLandingDraft(id: string): EventLandingPageConfig | null {
   try {
-    const raw = sessionStorage.getItem(`landing_draft_${id}`);
+    const raw = localStorage.getItem(`landing_draft_${id}`) || sessionStorage.getItem(`landing_draft_${id}`);
     if (raw) return JSON.parse(raw) as EventLandingPageConfig;
   } catch {}
   return null;
@@ -80,7 +80,7 @@ type LandingTab = (typeof LANDING_TABS)[number];
 // Aba ativa também sobrevive à troca de aba/página
 function loadLandingTab(id: string): LandingTab {
   try {
-    const saved = sessionStorage.getItem(`landing_tab_${id}`);
+    const saved = localStorage.getItem(`landing_tab_${id}`) || sessionStorage.getItem(`landing_tab_${id}`);
     if (saved && (LANDING_TABS as readonly string[]).includes(saved)) return saved as LandingTab;
   } catch {}
   return 'schedule';
@@ -157,7 +157,8 @@ export const EventLandingPageView: React.FC<EventLandingPageViewProps> = ({
   // Persiste aba ativa e rascunho não salvo (sobrevive a sair e voltar)
   React.useEffect(() => {
     try {
-      sessionStorage.setItem(`landing_tab_${event.id}`, activeTab);
+      localStorage.setItem(`landing_tab_${event.id}`, activeTab);
+      sessionStorage.removeItem(`landing_tab_${event.id}`);
     } catch {}
   }, [activeTab, event.id]);
 
@@ -165,9 +166,11 @@ export const EventLandingPageView: React.FC<EventLandingPageViewProps> = ({
     try {
       const key = `landing_draft_${event.id}`;
       if (JSON.stringify(config) === JSON.stringify(initialConfig)) {
+        localStorage.removeItem(key);
         sessionStorage.removeItem(key);
       } else {
-        sessionStorage.setItem(key, JSON.stringify(config));
+        localStorage.setItem(key, JSON.stringify(config));
+        sessionStorage.removeItem(key);
       }
     } catch {}
   }, [config, initialConfig, event.id]);
