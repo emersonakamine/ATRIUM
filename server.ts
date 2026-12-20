@@ -1,7 +1,6 @@
 import express from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
-import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
 import { getMessageService } from './server/message-service';
 import { ChannelConfig } from './server/types';
@@ -44,108 +43,12 @@ async function startServer() {
     next();
   });
 
-  // Initialize Gemini AI Client (Lazy / Safe)
-  let genAiClient: GoogleGenAI | null = null;
-  const getGenAi = () => {
-    if (!genAiClient) {
-      const key = process.env.GEMINI_API_KEY;
-      if (key) {
-        genAiClient = new GoogleGenAI({ apiKey: key });
-      } else {
-        genAiClient = new GoogleGenAI({});
-      }
-    }
-    return genAiClient;
-  };
-
   // 1. Health Endpoint
   app.get('/api/health', (req, res) => {
     res.json({ status: 'ok', timestamp: new Date().toISOString() });
   });
 
-  // 2. Gemini AI Concierge API Endpoint
-  app.post('/api/gemini/concierge', async (req, res) => {
-    try {
-      const { eventTitle, eventLocation, aiConfig, userMessage, chatHistory } = req.body;
-
-      if (!userMessage) {
-        return res.status(400).json({ error: 'Mensagem do usuário é obrigatória.' });
-      }
-
-      // Build rich system instruction from the event's training data + persona
-      const systemInstruction = `
-${buildPersonaBlock(aiConfig)}
-
-Você é o Concierge Virtual do evento "${eventTitle || 'BP Eventos'}".
-Seu nome é "${aiConfig?.botName || 'Concierge BP'}".
-
-BASE DE CONHECIMENTO DO EVENTO:
-- Localização & Espaço: ${eventLocation || ''}
-- Endereço Completo: ${aiConfig?.venueAddress || ''}
-- Link direto no Google Maps: ${aiConfig?.googleMapsUrl || ''}
-- Link no Waze: ${aiConfig?.wazeUrl || ''}
-- Traje / Dress Code: ${aiConfig?.dressCode || 'Esporte Fino'}
-- Estacionamento / Valet: ${aiConfig?.parkingInfo || 'Estacionamento conveniado no local.'}
-- Cronograma e Horários: ${aiConfig?.scheduleDetails || ''}
-- Benefícios VIP: ${aiConfig?.vipPerks || ''}
-- Alimentação & Bebidas: ${aiConfig?.foodAndDrinksInfo || ''}
-- Contato de Suporte / Emergência: ${aiConfig?.emergencyContact || ''}
-- Instruções Especiais / QR Code: ${aiConfig?.customKnowledgeBase || 'Apresente seu QR Code na tela do celular ao chegar na portaria.'}
-
-PERGUNTAS E RESPOSTAS FREQUENTES (FAQS):
-${(aiConfig?.faqs || [])
-  .map((f: any) => `P: ${f.question}\nR: ${f.answer}`)
-  .join('\n\n')}
-
-DIRETRIZES DE RESPOSTA:
-1. Responda em Português do Brasil, formatação limpa no estilo WhatsApp (use *negrito* para termos-chave).
-2. Se o usuário perguntar onde fica, COMO CHEGAR, ou pedir localização, SEMPRE forneça o endereço completo e o link do Google Maps: ${aiConfig?.googleMapsUrl || ''}.
-3. Se o usuário perguntar sobre QR Code ou entrada, explique que basta abrir o link no celular e apresentar na portaria.
-4. Nunca invente dados que não constem na base. Se não souber, oriente a procurar a recepção.
-5. A PERSONALIDADE acima é obrigatória — mantenha o tom pedido em TODA resposta.
-`;
-
-      try {
-        const ai = getGenAi();
-        const response = await ai.models.generateContent({
-          model: 'gemini-2.5-flash',
-          contents: userMessage,
-          config: {
-            systemInstruction,
-            temperature: 0.3,
-            maxOutputTokens: 500,
-          },
-        });
-
-        const replyText = response.text || 'Olá! Como posso ajudar com as informações do evento?';
-        return res.json({ reply: replyText });
-      } catch (geminiErr: any) {
-        console.warn('Gemini API call warning, using knowledge fallback:', geminiErr?.message);
-        
-        // Contextual Fallback Response
-        const p = (userMessage || '').toLowerCase();
-        let fallback = `Olá! Sou o assistente do *${eventTitle}*. `;
-        if (p.includes('onde') || p.includes('local') || p.includes('endereço') || p.includes('maps')) {
-          fallback = `📍 O *${eventTitle}* será em:\n\n🏢 *${eventLocation}*\n📮 ${aiConfig?.venueAddress}\n\n🗺️ *Google Maps:* ${aiConfig?.googleMapsUrl}\n🚗 *Waze:* ${aiConfig?.wazeUrl || ''}`;
-        } else if (p.includes('estacionamento') || p.includes('valet')) {
-          fallback = `🚗 *Estacionamento:*\n${aiConfig?.parkingInfo || 'Serviço de valet disponível na entrada principal.'}`;
-        } else if (p.includes('traje') || p.includes('roupa')) {
-          fallback = `👔 *Traje Recomendado:*\n${aiConfig?.dressCode || 'Esporte Fino / Social.'}`;
-        } else if (p.includes('qr') || p.includes('entrada') || p.includes('ingresso')) {
-          fallback = `🎫 *Entrada no Evento:*\nApresente o QR Code do seu convite no celular diretamente na portaria.`;
-        } else {
-          fallback += aiConfig?.customKnowledgeBase || 'Estamos à disposição na recepção para esclarecer qualquer dúvida!';
-        }
-
-        return res.json({ reply: fallback });
-      }
-    } catch (error: any) {
-      console.error('Concierge endpoint error:', error);
-      res.status(500).json({ error: error.message || 'Erro interno no assistente' });
-    }
-  });
-
-  // 2.5. Chat unificado de IA (provedores pluggable: groq/openai/gemini/lucy/custom)
+  // 2. Chat unificado de IA (provedores pluggable: groq/openai/gemini/lucy/custom)
   app.post('/api/ai/chat', async (req, res) => {
     try {
       const { provider, apiKey, model, baseUrl, messages, temperature, maxTokens } = req.body;
@@ -238,6 +141,62 @@ DIRETRIZES DE RESPOSTA:
 `;
   }
 
+  function buildContextualFallback(
+    userMessage: string,
+    eventTitle: string,
+    eventLocation: string,
+    eventRow: any,
+    aiConfig: any
+  ): string {
+    const p = (userMessage || '').toLowerCase();
+
+    for (const faq of aiConfig?.faqs || []) {
+      const qWords = String(faq.question || '')
+        .toLowerCase()
+        .split(' ')
+        .filter((w: string) => w.length > 3);
+      const matches = qWords.filter((w: string) => p.includes(w));
+      if (matches.length >= 2) return `✨ ${faq.answer}`;
+    }
+
+    if (p.includes('onde') || p.includes('local') || p.includes('endereço') || p.includes('como chego') || p.includes('maps') || p.includes('localização')) {
+      return `📍 O *${eventTitle}* será realizado em:\n\n🏢 *${eventLocation || ''}*\n📮 ${aiConfig?.venueAddress || ''}\n\n🗺️ *Google Maps:*\n${aiConfig?.googleMapsUrl || 'https://maps.google.com'}\n\n🚗 *Waze:* ${aiConfig?.wazeUrl || 'Disponível no app'}`;
+    }
+
+    if (p.includes('estacionamento') || p.includes('valet') || p.includes('carro') || p.includes('vaga')) {
+      return `🚗 *Informações sobre Estacionamento:*\n\n${aiConfig?.parkingInfo || 'O local possui estacionamento conveniado com serviço de manobrista na recepção principal.'}`;
+    }
+
+    if (p.includes('traje') || p.includes('roupa') || p.includes('vestir') || p.includes('dress code')) {
+      return `👔 *Dress Code do Evento:*\n\nO traje recomendado para o *${eventTitle}* é: *${aiConfig?.dressCode || 'Esporte Fino / Social'}*.`;
+    }
+
+    if (p.includes('horario') || p.includes('horário') || p.includes('hora') || p.includes('que horas') || p.includes('data') || p.includes('quando') || p.includes('cronograma') || p.includes('programação')) {
+      return `🕒 *Data e Horários do Evento:*\n\n📅 *Data:* ${eventRow?.startDate || ''}\n⏰ *Horário:* das ${eventRow?.startTime || ''} às ${eventRow?.endTime || ''}\n\n${aiConfig?.scheduleDetails || 'Recomendamos chegar com 20 minutos de antecedência para um credenciamento tranquilo!'}`;
+    }
+
+    if (p.includes('vip') || p.includes('camarote') || p.includes('beneficio') || p.includes('benefício')) {
+      return `👑 *Área & Acesso VIP:*\n\n${aiConfig?.vipPerks || 'Os convidados com credencial VIP têm acesso a lounges exclusivos com serviço premium.'}`;
+    }
+
+    if (p.includes('comida') || p.includes('bebida') || p.includes('cardapio') || p.includes('cardápio') || p.includes('jantar') || p.includes('buffet') || p.includes('alimentação') || p.includes('alimentacao')) {
+      return `🥂 *Alimentação e Bebidas:*\n\n${aiConfig?.foodAndDrinksInfo || 'Teremos serviço de coquetel volante, finger foods e open bar selecionado para todos os convidados.'}`;
+    }
+
+    if (p.includes('contato') || p.includes('telefone') || p.includes('emergência') || p.includes('emergencia') || p.includes('suporte')) {
+      return `📞 *Contato de Suporte:*\n\n${aiConfig?.emergencyContact || 'Recepção do evento'}`;
+    }
+
+    if (p.includes('qr') || p.includes('qrcode') || p.includes('entrar') || p.includes('portaria') || p.includes('ingresso') || p.includes('convite')) {
+      return `🎫 *Como Acessar o Evento:*\n\nBasta abrir o link do seu convite no celular e apresentar o *QR Code* na portaria para nossa equipe escanear. Não precisa imprimir! ✨`;
+    }
+
+    return (
+      aiConfig?.fallbackMessage ||
+      `Olá! Estamos à disposição para qualquer dúvida sobre *${eventTitle}*. Caso precise de mais detalhes sobre *Localização*, *Estacionamento*, *Horários* ou *Dress Code*, é só perguntar aqui! 😊`
+    );
+  }
+
   app.post('/api/webhook/whatsapp', async (req, res) => {
     // Responde 200 imediatamente para a Evolution não reenviar
     res.status(200).json({ received: true });
@@ -293,7 +252,7 @@ DIRETRIZES DE RESPOSTA:
       // 2) Carregar evento com aiConfig
       let eventRow: any = null;
       try {
-        let q = admin.from('events').select('id, title, "aiConfig", "landingPageConfig"');
+        let q = admin.from('events').select('id, title, startDate, startTime, endTime, "aiConfig", "landingPageConfig"');
         if (eventId) q = q.eq('id', eventId);
         else q = q.not('aiConfig', 'is', null).limit(1);
         const { data: rows } = await q;
@@ -335,7 +294,7 @@ DIRETRIZES DE RESPOSTA:
         reply = await chatWithProvider(config, messages, { temperature: 0.4, maxTokens: 600 });
       } catch (aiErr: any) {
         console.error('[webhook] IA error:', aiErr?.message);
-        reply = aiConfig.fallbackMessage || 'Olá! No momento não consegui processar sua dúvida. Por favor, tente novamente em instantes ou procure a recepção do evento.';
+        reply = buildContextualFallback(userMessage, eventTitle, eventLocation, eventRow, aiConfig);
       }
 
       if (!reply || !reply.trim()) return;

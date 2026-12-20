@@ -129,6 +129,11 @@ async function chatLucy(
     throw new Error('Chave do Hub não configurada no servidor (.env LUCY_CLIENT_API_KEY)');
   }
 
+  const timeoutMs = (() => {
+    const v = Number(process.env.AI_CHAT_TIMEOUT_MS);
+    return Number.isFinite(v) && v > 0 ? v : 45_000;
+  })();
+
   const res = await fetch(`${base}/api/chat`, {
     method: 'POST',
     headers: {
@@ -136,7 +141,7 @@ async function chatLucy(
       'X-Client-API-Key': key,
     },
     body: JSON.stringify({ message: buildLucyMessage(messages), session: 'ctrleventos' }),
-    signal: AbortSignal.timeout(120_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
 
   if (res.status === 401 || res.status === 403) {
